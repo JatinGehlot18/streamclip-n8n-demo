@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -32,3 +33,16 @@ def video_dir(video_id: str) -> Path:
     d = OUTPUT_DIR / video_id
     d.mkdir(parents=True, exist_ok=True)
     return d
+
+
+def extract_video_id(url: str) -> tuple[str, str]:
+    """Returns (video_id, platform) for a YouTube or Twitch VOD URL."""
+    m = re.search(r"(?:youtube\.com/watch\?v=|youtu\.be/|youtube\.com/live/)([A-Za-z0-9_-]{11})", url)
+    if m:
+        return m.group(1), "youtube"
+
+    m = re.search(r"twitch\.tv/videos/(\d+)", url)
+    if m:
+        return m.group(1), "twitch"
+
+    raise ValueError(f"Could not extract a video id from URL: {url}")

@@ -127,7 +127,31 @@ disabled," your n8n instance restricts `$env` in expressions — restart it with
 `N8N_BLOCK_ENV_ACCESS_IN_NODE=false` set before calling `n8n start` (already the
 default on self-hosted community edition in most versions, but worth knowing if you hit it).
 
-## 5. Tuning highlight detection
+## 5. Test-run against an already-ended stream
+
+You don't need to wait for Stream Watcher's polling to try the pipeline — two options,
+both bypass live-detection entirely and just need a VOD URL:
+
+**A. Pure command line (no n8n, easiest for debugging one stage at a time):**
+```bash
+.venv/bin/python scripts/run_pipeline.py "https://www.youtube.com/watch?v=XXXXXXXXXXX"
+```
+```cmd
+.venv\Scripts\python.exe scripts\run_pipeline.py "https://www.youtube.com/watch?v=XXXXXXXXXXX"
+```
+Flags: `--skip-download` (reuse a file already in `data/raw/`), `--skip-notify` (skip the
+Discord post), `--only transcribe|score|select|render|notify` (rerun just one stage after
+fixing something — e.g. `--only render` after tweaking `selection.json` by hand).
+
+**B. Inside n8n (exercises the actual workflow you'll run in production):**
+The **Process Highlight** workflow has a second entry point, **Manual Test Trigger →
+Parse Test URL**, alongside the normal one from Stream Watcher. Open the **Parse Test
+URL** node, edit the `TEST_URL` constant at the top to the VOD you want to test, save,
+then click **Test workflow**. It runs through the exact same nodes — Download VOD →
+Transcribe → Score Highlights → Select & Write Copy → Render Clips → Notify Discord —
+that Stream Watcher would trigger automatically.
+
+## 6. Tuning highlight detection
 
 `config/games.json` has a `default` OCR region (`[x, y, w, h]` as fractions of the frame,
 default is the top-right quadrant where most FPS kill-feeds live — Valorant, CS2, Apex)
