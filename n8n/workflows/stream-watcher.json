@@ -17,7 +17,7 @@
     },
     {
       "parameters": {
-        "command": "/Users/jatin/Documents/codes/streamclip/.venv/bin/python /Users/jatin/Documents/codes/streamclip/scripts/check_youtube_live.py"
+        "command": "={{$env.STREAMCLIP_PYTHON}} {{$env.STREAMCLIP_DIR}}/scripts/check_youtube_live.py"
       },
       "id": "b62d9004-ceb0-4fab-885e-4e3f79389348",
       "name": "Check YouTube Live",
@@ -94,7 +94,7 @@
     },
     {
       "parameters": {
-        "command": "/Users/jatin/Documents/codes/streamclip/.venv/bin/python /Users/jatin/Documents/codes/streamclip/scripts/check_twitch_live.py"
+        "command": "={{$env.STREAMCLIP_PYTHON}} {{$env.STREAMCLIP_DIR}}/scripts/check_twitch_live.py"
       },
       "id": "b77fa6dc-bb3f-4997-bdd1-6fbacd14ef4e",
       "name": "Check Twitch Live",
