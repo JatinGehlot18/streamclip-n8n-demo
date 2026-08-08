@@ -1,0 +1,100 @@
+{
+  "name": "Process Highlight",
+  "nodes": [
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "ec96f8a3-eccf-4b68-af75-5fc68e2d0c25",
+      "name": "Workflow Input",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [0, 0],
+      "notes": "Expects: { video_id, video_url, platform, title } — this is exactly what Parse YouTube/Twitch Result in Stream Watcher produces."
+    },
+    {
+      "parameters": {
+        "command": "=yt-dlp -f \"bv*+ba/b\" --merge-output-format mp4 -o \"/Users/jatin/Documents/codes/streamclip/data/raw/%(id)s.%(ext)s\" \"{{$json.video_url}}\""
+      },
+      "id": "c14a621c-4acc-4665-89a0-64b19b0cb448",
+      "name": "Download VOD",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [220, 0]
+    },
+    {
+      "parameters": {
+        "command": "=/Users/jatin/Documents/codes/streamclip/.venv/bin/python /Users/jatin/Documents/codes/streamclip/scripts/transcribe.py \"{{$('Workflow Input').item.json.video_id}}\" \"/Users/jatin/Documents/codes/streamclip/data/raw/{{$('Workflow Input').item.json.video_id}}.mp4\""
+      },
+      "id": "ea5d0fce-a483-4205-8fe2-45ae1a24c8c5",
+      "name": "Transcribe",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [440, 0]
+    },
+    {
+      "parameters": {
+        "command": "=/Users/jatin/Documents/codes/streamclip/.venv/bin/python /Users/jatin/Documents/codes/streamclip/scripts/score_highlights.py \"{{$('Workflow Input').item.json.video_id}}\" \"/Users/jatin/Documents/codes/streamclip/data/raw/{{$('Workflow Input').item.json.video_id}}.mp4\""
+      },
+      "id": "e5764069-8913-4fc1-ad63-e97e98238821",
+      "name": "Score Highlights",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [660, 0]
+    },
+    {
+      "parameters": {
+        "command": "=/Users/jatin/Documents/codes/streamclip/.venv/bin/python /Users/jatin/Documents/codes/streamclip/scripts/select_and_write_copy.py \"{{$('Workflow Input').item.json.video_id}}\""
+      },
+      "id": "559ee257-bfcb-4a1c-8593-9b8fa14f622c",
+      "name": "Select & Write Copy",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [880, 0]
+    },
+    {
+      "parameters": {
+        "command": "=/Users/jatin/Documents/codes/streamclip/.venv/bin/python /Users/jatin/Documents/codes/streamclip/scripts/render_clips.py \"{{$('Workflow Input').item.json.video_id}}\" \"/Users/jatin/Documents/codes/streamclip/data/raw/{{$('Workflow Input').item.json.video_id}}.mp4\""
+      },
+      "id": "48487fa1-2278-4486-9e2c-d88f483b08f9",
+      "name": "Render Clips",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [1100, 0]
+    },
+    {
+      "parameters": {
+        "command": "=/Users/jatin/Documents/codes/streamclip/.venv/bin/python /Users/jatin/Documents/codes/streamclip/scripts/notify_discord.py \"{{$('Workflow Input').item.json.video_id}}\""
+      },
+      "id": "6101debb-61a6-4efe-970e-fc9de99751b3",
+      "name": "Notify Discord",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [1320, 0]
+    }
+  ],
+  "connections": {
+    "Workflow Input": {
+      "main": [[{ "node": "Download VOD", "type": "main", "index": 0 }]]
+    },
+    "Download VOD": {
+      "main": [[{ "node": "Transcribe", "type": "main", "index": 0 }]]
+    },
+    "Transcribe": {
+      "main": [[{ "node": "Score Highlights", "type": "main", "index": 0 }]]
+    },
+    "Score Highlights": {
+      "main": [[{ "node": "Select & Write Copy", "type": "main", "index": 0 }]]
+    },
+    "Select & Write Copy": {
+      "main": [[{ "node": "Render Clips", "type": "main", "index": 0 }]]
+    },
+    "Render Clips": {
+      "main": [[{ "node": "Notify Discord", "type": "main", "index": 0 }]]
+    }
+  },
+  "pinData": {},
+  "meta": {
+    "instanceId": "streamclip-local"
+  }
+}

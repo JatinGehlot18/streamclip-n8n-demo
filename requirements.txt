@@ -1,0 +1,8 @@
+python-dotenv
+requests
+faster-whisper
+librosa
+numpy
+soundfile
+pytesseract
+Pillow

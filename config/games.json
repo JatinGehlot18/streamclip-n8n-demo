@@ -1,0 +1,22 @@
+{
+  "default": {
+    "region": [0.55, 0.0, 0.45, 0.35],
+    "keywords": [
+      "ACE",
+      "MULTIKILL",
+      "MULTI KILL",
+      "DOUBLE KILL",
+      "TRIPLE KILL",
+      "QUADRA KILL",
+      "PENTAKILL",
+      "PENTA KILL",
+      "VICTORY",
+      "VICTORY ROYALE",
+      "ELIMINATED",
+      "WINNER WINNER",
+      "CLUTCH",
+      "MVP",
+      "GG"
+    ]
+  }
+}

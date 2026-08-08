@@ -1,0 +1,195 @@
+{
+  "name": "Stream Watcher",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            { "field": "minutes", "minutesInterval": 5 }
+          ]
+        }
+      },
+      "id": "1fa69565-baaf-4945-b355-c245af370aad",
+      "name": "Schedule Trigger - YouTube",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "command": "/Users/jatin/Documents/codes/streamclip/.venv/bin/python /Users/jatin/Documents/codes/streamclip/scripts/check_youtube_live.py"
+      },
+      "id": "b62d9004-ceb0-4fab-885e-4e3f79389348",
+      "name": "Check YouTube Live",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [220, 0]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{ json: JSON.parse($input.first().json.stdout) }];"
+      },
+      "id": "179deeb7-7168-45fa-bae3-3acdaac56aea",
+      "name": "Parse YouTube Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 0]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            {
+              "id": "cond1",
+              "leftValue": "={{$json.event}}",
+              "rightValue": "stream_ended",
+              "operator": { "type": "string", "operation": "equals" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "34fb3032-642c-4f1d-888b-e1edb6e18712",
+      "name": "YouTube Stream Ended?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [660, 0]
+    },
+    {
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "",
+          "mode": "list",
+          "cachedResultName": "Process Highlight"
+        },
+        "workflowInputs": {
+          "mappingMode": "autoMapInputData",
+          "value": {}
+        }
+      },
+      "id": "3704217b-0d24-42ec-b90d-48b1c24c725a",
+      "name": "Process Highlight (YouTube)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [880, 0],
+      "notes": "After importing, re-select 'Process Highlight' in this node's workflow picker — n8n assigns a new workflow ID on import so this link doesn't carry over automatically."
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            { "field": "minutes", "minutesInterval": 5 }
+          ]
+        }
+      },
+      "id": "babcc1f3-4eee-4cbb-ab8e-ce5bd4787da0",
+      "name": "Schedule Trigger - Twitch",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 220]
+    },
+    {
+      "parameters": {
+        "command": "/Users/jatin/Documents/codes/streamclip/.venv/bin/python /Users/jatin/Documents/codes/streamclip/scripts/check_twitch_live.py"
+      },
+      "id": "b77fa6dc-bb3f-4997-bdd1-6fbacd14ef4e",
+      "name": "Check Twitch Live",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [220, 220]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{ json: JSON.parse($input.first().json.stdout) }];"
+      },
+      "id": "7b98970e-b697-40ed-bbd0-04b7e3a00064",
+      "name": "Parse Twitch Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 220]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            {
+              "id": "cond1",
+              "leftValue": "={{$json.event}}",
+              "rightValue": "stream_ended",
+              "operator": { "type": "string", "operation": "equals" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "7bba3862-0bc9-4a39-b4d7-fa6b098daf94",
+      "name": "Twitch Stream Ended?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [660, 220]
+    },
+    {
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "",
+          "mode": "list",
+          "cachedResultName": "Process Highlight"
+        },
+        "workflowInputs": {
+          "mappingMode": "autoMapInputData",
+          "value": {}
+        }
+      },
+      "id": "f5bf027e-eebc-4066-ab69-6f6118ddfbad",
+      "name": "Process Highlight (Twitch)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [880, 220],
+      "notes": "Same re-select step as the YouTube branch — point this at 'Process Highlight' after import."
+    }
+  ],
+  "connections": {
+    "Schedule Trigger - YouTube": {
+      "main": [[{ "node": "Check YouTube Live", "type": "main", "index": 0 }]]
+    },
+    "Check YouTube Live": {
+      "main": [[{ "node": "Parse YouTube Result", "type": "main", "index": 0 }]]
+    },
+    "Parse YouTube Result": {
+      "main": [[{ "node": "YouTube Stream Ended?", "type": "main", "index": 0 }]]
+    },
+    "YouTube Stream Ended?": {
+      "main": [
+        [{ "node": "Process Highlight (YouTube)", "type": "main", "index": 0 }],
+        []
+      ]
+    },
+    "Schedule Trigger - Twitch": {
+      "main": [[{ "node": "Check Twitch Live", "type": "main", "index": 0 }]]
+    },
+    "Check Twitch Live": {
+      "main": [[{ "node": "Parse Twitch Result", "type": "main", "index": 0 }]]
+    },
+    "Parse Twitch Result": {
+      "main": [[{ "node": "Twitch Stream Ended?", "type": "main", "index": 0 }]]
+    },
+    "Twitch Stream Ended?": {
+      "main": [
+        [{ "node": "Process Highlight (Twitch)", "type": "main", "index": 0 }],
+        []
+      ]
+    }
+  },
+  "pinData": {},
+  "meta": {
+    "instanceId": "streamclip-local"
+  }
+}
