@@ -41,8 +41,16 @@ def run(cmd: list[str]) -> None:
 
 def get_duration(media_path: str) -> float:
     out = subprocess.run(
-        ["ffprobe", "-v", "error", "-show_entries", "format=duration",
-         "-of", "default=noprint_wrapper=1:nokey=1", media_path],
+         [
+        "ffprobe",
+        "-v",
+        "error",
+        "-show_entries",
+        "format=duration",
+        "-of",
+        "csv=p=0",
+        media_path,
+    ],
         capture_output=True, text=True, check=True,
     )
     return float(out.stdout.strip())
