@@ -7,3 +7,5 @@ data/raw/*
 data/output/*
 !data/output/.gitkeep
 data/state.json
+desktop-app/node_modules/
+desktop-app/dist/

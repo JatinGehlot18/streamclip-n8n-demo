@@ -13,19 +13,31 @@ from common import video_dir
 
 
 MODEL_SIZE = os.environ.get("WHISPER_MODEL", "base.en")
+DEVICE = os.environ.get("WHISPER_DEVICE", "auto")  # auto | cuda | cpu
+
+
+def load_model() -> WhisperModel:
+    if DEVICE == "cpu":
+        print("Starting Whisper in CPU mode...")
+        return WhisperModel(MODEL_SIZE, device="cpu", compute_type="int8")
+
+    if DEVICE == "cuda":
+        print("Starting Whisper in NVIDIA CUDA GPU mode...")
+        return WhisperModel(MODEL_SIZE, device="cuda", compute_type="float16")
+
+    try:
+        print("Starting Whisper in NVIDIA CUDA GPU mode...")
+        return WhisperModel(MODEL_SIZE, device="cuda", compute_type="float16")
+    except Exception as exc:
+        print(f"CUDA unavailable ({exc}); falling back to CPU mode...")
+        return WhisperModel(MODEL_SIZE, device="cpu", compute_type="int8")
 
 
 def main() -> None:
     video_id = sys.argv[1]
     media_path = sys.argv[2]
 
-    print("Starting Whisper in NVIDIA CUDA GPU mode...")
-
-    model = WhisperModel(
-        MODEL_SIZE,
-        device="cuda",
-        compute_type="float16",
-    )
+    model = load_model()
 
     segments, _info = model.transcribe(
         media_path,

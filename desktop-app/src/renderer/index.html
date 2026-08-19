@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>streamclip</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="tabs">
+    <div class="brand">streamclip</div>
+    <button id="tabbtn-home" class="tab-btn active">Home</button>
+    <button id="tabbtn-settings" class="tab-btn">Settings</button>
+  </header>
+
+  <main>
+    <section id="tab-home" class="tab-panel active">
+      <div class="url-bar">
+        <input id="url-input" type="text" placeholder="Paste a YouTube or Twitch VOD URL..." />
+        <button id="process-btn">Process</button>
+      </div>
+      <div id="job-list" class="job-list"></div>
+    </section>
+
+    <section id="tab-settings" class="tab-panel">
+      <form id="settings-form">
+        <label>
+          Pipeline directory (the streamclip repo root, containing <code>.venv</code> and <code>scripts/</code>)
+          <div class="row">
+            <input id="setting-pipelineDir" type="text" />
+            <button type="button" id="pick-folder-btn">Browse&hellip;</button>
+          </div>
+        </label>
+
+        <label>
+          Discord webhook URL <span class="hint">(optional &mdash; leave blank to skip notifications)</span>
+          <input id="setting-discordWebhookUrl" type="text" placeholder="https://discord.com/api/webhooks/..." />
+        </label>
+
+        <label>
+          Ollama host
+          <input id="setting-ollamaHost" type="text" />
+        </label>
+
+        <label>
+          Ollama model
+          <input id="setting-ollamaModel" type="text" />
+        </label>
+
+        <label>
+          Whisper model
+          <input id="setting-whisperModel" type="text" />
+        </label>
+
+        <label>
+          Whisper device
+          <select id="setting-whisperDevice">
+            <option value="auto">auto (try GPU, fall back to CPU)</option>
+            <option value="cuda">cuda (require GPU)</option>
+            <option value="cpu">cpu</option>
+          </select>
+        </label>
+
+        <details>
+          <summary>Advanced: highlight scoring</summary>
+          <label>Score window (sec)<input id="setting-scoreWindowSec" type="number" step="1" /></label>
+          <label>OCR interval (sec)<input id="setting-ocrIntervalSec" type="number" step="1" /></label>
+          <label>Highlight count<input id="setting-highlightCount" type="number" step="1" /></label>
+          <label>Highlight pad (sec)<input id="setting-highlightPadSec" type="number" step="1" /></label>
+          <label>Audio weight<input id="setting-audioWeight" type="number" step="0.1" /></label>
+          <label>OCR weight<input id="setting-ocrWeight" type="number" step="0.1" /></label>
+        </details>
+
+        <div class="row">
+          <button type="submit">Save</button>
+          <span id="settings-saved" class="saved-msg"></span>
+        </div>
+      </form>
+    </section>
+  </main>
+
+  <script src="renderer.js"></script>
+</body>
+</html>

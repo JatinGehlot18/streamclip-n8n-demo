@@ -14,10 +14,14 @@ import requests
 
 from common import video_dir
 
-WEBHOOK_URL = os.environ["DISCORD_WEBHOOK_URL"]
+WEBHOOK_URL = os.environ.get("DISCORD_WEBHOOK_URL")
 
 
 def main() -> None:
+    if not WEBHOOK_URL:
+        print(json.dumps({"notified": False, "reason": "DISCORD_WEBHOOK_URL not set, skipping"}))
+        return
+
     video_id = sys.argv[1]
     vdir = video_dir(video_id)
     metadata = json.loads((vdir / "metadata.json").read_text())
