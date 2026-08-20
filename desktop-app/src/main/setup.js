@@ -96,6 +96,21 @@ function findFileRecursive(dir, filename) {
   return null;
 }
 
+// The embeddable Python's `python3XX._pth` file locks sys.path to exactly what it lists,
+// which means the interpreter does NOT auto-add the directory of the script being run —
+// unlike a normal Python install. `scripts/run_pipeline.py` (and everything it shells out
+// to internally, like `transcribe.py`) does `from common import ...`, a sibling-module
+// import that depends on that auto-add. A `.pth` file inside site-packages fixes this for
+// every invocation, at the interpreter level: once `import site` runs (already enabled in
+// the top-level ._pth), the `site` module scans site-packages for `*.pth` files and adds
+// each listed directory to sys.path — that mechanism is unaffected by the ._pth
+// restriction, which only governs the *initial* path before `site` runs.
+function syncScriptsPath(scriptsDir) {
+  const p = paths();
+  if (!fs.existsSync(p.sitePackages)) return;
+  fs.writeFileSync(path.join(p.sitePackages, 'streamclip.pth'), `${scriptsDir}\n`);
+}
+
 function waitForFile(filePath, timeoutMs, intervalMs = 1000) {
   return new Promise((resolve) => {
     const start = Date.now();
@@ -145,6 +160,8 @@ async function ensurePython(requirementsPath, onProgress) {
 
   onProgress && onProgress({ component: 'python', status: 'installing-packages' });
   await runCommand(p.pythonExe, ['-m', 'pip', 'install', '-r', requirementsPath], { cwd: p.pythonDir });
+
+  syncScriptsPath(path.join(path.dirname(requirementsPath), 'scripts'));
 
   updateManifest({
     pythonReady: true,
@@ -278,4 +295,5 @@ module.exports = {
   runAutoSetup,
   installTesseract,
   updateYtDlp,
+  syncScriptsPath,
 };

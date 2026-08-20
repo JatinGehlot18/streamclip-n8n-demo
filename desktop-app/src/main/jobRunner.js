@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 
 const { paths: resourcePaths, tesseractInstallDir } = require('./resourcePaths');
-const { checkResourcesReady, updateYtDlp } = require('./setup');
+const { checkResourcesReady, updateYtDlp, syncScriptsPath } = require('./setup');
 
 const STAGES = ['download', 'transcribe', 'score', 'select', 'render', 'notify'];
 
@@ -69,6 +69,12 @@ async function runJob(job, settings, onUpdate) {
     onUpdate(job);
     return job;
   }
+
+  // Keep the bundled interpreter's sys.path pointed at this pipelineDir's scripts/ folder
+  // (see syncScriptsPath's own comment) — cheap and idempotent, so it self-heals even for
+  // an install that already finished Setup before this existed, and stays correct if
+  // pipelineDir is ever changed in Settings.
+  syncScriptsPath(path.join(pipelineDir, 'scripts'));
 
   // Keep yt-dlp current before every run — this is the actual fix for YouTube's
   // bot-detection 403s, which drift back as YouTube changes its checks. Best-effort:
