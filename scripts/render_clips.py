@@ -45,26 +45,42 @@ def main() -> None:
     shorts_dir = vdir / "shorts"
     shorts_dir.mkdir(exist_ok=True)
 
+    highlight_segments = selection["highlight_segments"]
+    shorts_list = selection.get("shorts", [])
+    # +1 for the concat step, +1 for the thumbnail grab.
+    total_steps = len(highlight_segments) + len(shorts_list) + 2
+    done_steps = 0
+
+    def report_progress() -> None:
+        nonlocal done_steps
+        done_steps += 1
+        pct = min(100, int(done_steps / total_steps * 100))
+        print(f"PROGRESS {pct}", flush=True)
+
     seg_paths = []
-    for i, seg in enumerate(selection["highlight_segments"]):
+    for i, seg in enumerate(highlight_segments):
         seg_path = segments_dir / f"seg_{i:02d}.mp4"
         cut_segment(media_path, seg["start"], seg["end"], seg_path)
         seg_paths.append(seg_path)
+        report_progress()
 
     highlight_path = vdir / "highlight.mp4"
     concat_clips(seg_paths, highlight_path, segments_dir / "concat_list.txt")
+    report_progress()
 
     short_paths = []
-    for i, short in enumerate(selection.get("shorts", [])):
+    for i, short in enumerate(shorts_list):
         short_path = shorts_dir / f"short_{i:02d}.mp4"
         cut_segment(media_path, short["start"], short["end"], short_path, vertical=True)
         short_paths.append(str(short_path))
+        report_progress()
 
     thumb_path = vdir / "thumbnail.jpg"
-    first_seg = selection["highlight_segments"][0]
+    first_seg = highlight_segments[0]
     mid = (first_seg["start"] + first_seg["end"]) / 2
     run(["ffmpeg", "-y", "-ss", str(mid), "-i", media_path, "-frames:v", "1",
          "-q:v", "2", str(thumb_path)])
+    report_progress()
 
     metadata = {
         "title": selection["title"],

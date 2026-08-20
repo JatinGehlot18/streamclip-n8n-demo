@@ -48,7 +48,20 @@ function markStageDone(job, status) {
   if (job.currentStage && job.stages[job.currentStage].status === 'running') {
     job.stages[job.currentStage].status = status;
     job.stages[job.currentStage].endedAt = new Date().toISOString();
+    if (status === 'done') job.stages[job.currentStage].pct = 100;
   }
+}
+
+// Dedup on the rounded integer so a stream of near-identical percentages (this fires per
+// yt-dlp update or per transcribed segment) doesn't trigger an IPC send + disk write on
+// every single one.
+function updateStagePct(job, stageKey, rawPct, onUpdate) {
+  const stage = job.stages[stageKey];
+  if (!stage) return;
+  const pct = Math.max(0, Math.min(100, Math.round(rawPct)));
+  if (stage.pct === pct) return;
+  stage.pct = pct;
+  onUpdate(job);
 }
 
 // The first stage that isn't 'done' is where a failed (or interrupted) run stopped
@@ -168,8 +181,27 @@ async function runJob(job, settings, onUpdate, options = {}) {
           job.currentStage = stageKey;
           job.stages[stageKey].status = 'running';
           job.stages[stageKey].startedAt = new Date().toISOString();
+          job.stages[stageKey].pct = 0;
           onUpdate(job);
         }
+        return;
+      }
+
+      // yt-dlp's own "[download]  NN.N% of ..." progress (requires --newline, set in
+      // run_pipeline.py, so these arrive as real lines instead of \r-overwritten ones).
+      if (job.currentStage === 'download') {
+        const dlMatch = line.match(/^\[download\]\s+(\d+(?:\.\d+)?)%/);
+        if (dlMatch) {
+          updateStagePct(job, 'download', parseFloat(dlMatch[1]), onUpdate);
+          return;
+        }
+      }
+
+      // Our own scripts' "PROGRESS <pct>" convention (transcribe.py, score_highlights.py,
+      // render_clips.py) for stages that have a real, cheap-to-compute progress signal.
+      const progressMatch = line.match(/^PROGRESS\s+(\d+(?:\.\d+)?)$/);
+      if (progressMatch && job.currentStage) {
+        updateStagePct(job, job.currentStage, parseFloat(progressMatch[1]), onUpdate);
       }
     }
 

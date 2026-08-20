@@ -39,19 +39,29 @@ def main() -> None:
 
     model = load_model()
 
-    segments, _info = model.transcribe(
+    segments, info = model.transcribe(
         media_path,
         vad_filter=True,
     )
 
-    result = [
-        {
+    # `segments` is a lazy generator — faster-whisper already knows the total audio
+    # duration (`info.duration`) before transcribing any of it, so each segment's end
+    # time as a fraction of that gives a real "how much of the video is transcribed"
+    # percentage, not just a stage-is-running guess.
+    duration = info.duration or 0
+    result = []
+    last_reported_pct = -1
+    for seg in segments:
+        result.append({
             "start": seg.start,
             "end": seg.end,
             "text": seg.text.strip(),
-        }
-        for seg in segments
-    ]
+        })
+        if duration > 0:
+            pct = min(100, int(seg.end / duration * 100))
+            if pct != last_reported_pct:
+                print(f"PROGRESS {pct}", flush=True)
+                last_reported_pct = pct
 
     out_path = video_dir(video_id) / "transcript.json"
 

@@ -81,7 +81,11 @@ def ocr_scores(media_path: str, duration: float, n_windows: int, tmp_dir: Path) 
     scores = np.zeros(n_windows)
     frame_path = tmp_dir / "frame.jpg"
     t = 0.0
+    last_reported_pct = -1
 
+    # This loop (one ffmpeg frame grab + Tesseract call per interval) is the dominant
+    # cost of scoring, so `t / duration` is a reasonable real progress signal for the
+    # whole stage — audio_scores() above it is comparatively fast.
     while t < duration:
         window_idx = min(int(t // WINDOW_SEC), n_windows - 1)
         try:
@@ -97,6 +101,11 @@ def ocr_scores(media_path: str, duration: float, n_windows: int, tmp_dir: Path) 
         except Exception:
             pass
         t += OCR_INTERVAL_SEC
+        if duration > 0:
+            pct = min(100, int(t / duration * 100))
+            if pct != last_reported_pct:
+                print(f"PROGRESS {pct}", flush=True)
+                last_reported_pct = pct
 
     if scores.max() > 0:
         scores = scores / scores.max()

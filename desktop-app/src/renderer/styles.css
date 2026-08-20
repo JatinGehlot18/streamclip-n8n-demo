@@ -177,6 +177,20 @@ button:hover { filter: brightness(1.08); }
 .progress-fill.done { background: var(--done); }
 .progress-fill.error { background: var(--error); }
 
+.stage-progress-track {
+  margin-top: 4px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--pending);
+  overflow: hidden;
+}
+
+.stage-progress-fill {
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.2s ease;
+}
+
 .job-stage-label {
   margin-top: 6px;
   font-size: 12px;

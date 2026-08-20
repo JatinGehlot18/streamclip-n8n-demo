@@ -44,17 +44,28 @@ function stagePipClass(stage) {
   return `pip ${status === 'done' || status === 'running' || status === 'error' ? status : 'pending'}`;
 }
 
+// Current stage's own pct, when the pipeline reports one (download %, transcribe %, score
+// %, render %) — null for stages with no granular signal (select/notify, single network
+// calls with nothing meaningful to report mid-flight).
+function runningStagePct(job) {
+  if (job.status !== 'running' || !job.currentStage) return null;
+  const stage = job.stages[job.currentStage];
+  return stage && typeof stage.pct === 'number' ? stage.pct : null;
+}
+
 function currentStageLabel(job) {
   const stage = STAGES.find((s) => s.key === job.currentStage);
   if (job.status === 'queued') return 'Queued';
   if (job.status === 'done') return 'Done';
   if (job.status === 'error') return stage ? `Failed at ${stage.label}` : 'Failed';
-  return stage ? `Running: ${stage.label}` : 'Starting…';
+  if (!stage) return 'Starting…';
+  const pct = runningStagePct(job);
+  return pct === null ? `Running: ${stage.label}` : `Running: ${stage.label} (${pct}%)`;
 }
 
-// The pipeline doesn't report fine-grained progress within a stage (no percentage from
-// Whisper transcription, OCR scoring, etc.), so this counts completed stages and gives
-// the in-progress one half credit — an honest fraction, not a fabricated smooth number.
+// Overall job completion: completed stages count fully, and the in-progress stage uses
+// its own real percentage when the pipeline reports one, otherwise falls back to half
+// credit — still an honest fraction either way, never a fabricated smooth number.
 function stageProgress(job) {
   const total = STAGES.length;
   let done = 0;
@@ -63,7 +74,7 @@ function stageProgress(job) {
     const st = job.stages && job.stages[s.key];
     if (!st) return;
     if (st.status === 'done') done += 1;
-    else if (st.status === 'running') partial = 0.5;
+    else if (st.status === 'running') partial = typeof st.pct === 'number' ? st.pct / 100 : 0.5;
   });
   const pct = Math.min(100, Math.round(((done + partial) / total) * 100));
   return { done, total, pct };
@@ -93,6 +104,7 @@ function renderJobRow(job) {
   const pips = STAGES.map((s) => el('span', { class: stagePipClass(job.stages && job.stages[s.key]), title: s.label }));
   const title = job.videoId ? `${job.platform || ''} · ${job.videoId}` : job.url;
   const progress = stageProgress(job);
+  const stagePct = runningStagePct(job);
 
   const isFinished = job.status === 'done' || job.status === 'error';
 
@@ -113,6 +125,13 @@ function renderJobRow(job) {
       el('div', { class: `progress-fill ${job.status}`, style: `width:${progress.pct}%` }),
     ]),
     el('div', { class: 'job-stage-label' }, `${currentStageLabel(job)} — ${progress.done}/${progress.total} stages (${progress.pct}%)`),
+    // Separate, finer-grained bar for the currently-running stage's own percentage (real
+    // download %, real transcribed %, etc.) — only shown when the pipeline reports one.
+    stagePct !== null
+      ? el('div', { class: 'stage-progress-track' }, [
+        el('div', { class: 'stage-progress-fill', style: `width:${stagePct}%` }),
+      ])
+      : null,
   ]);
 
   if (job.status === 'error' && job.error) {
@@ -123,7 +142,9 @@ function renderJobRow(job) {
   if (job.status === 'error') {
     actions.push(el('button', { onclick: () => retryJob(job.id) }, `Retry from ${STAGES.find((s) => s.key === firstIncompleteStageKey(job))?.label || 'start'}`));
   }
-  if (job.outputDir) {
+  // Gated on download being done: the output folder is created up front now, but there's
+  // nothing in it worth opening until at least the download has finished.
+  if (job.outputDir && job.stages.download && job.stages.download.status === 'done') {
     actions.push(el('button', { onclick: () => window.api.openPath(job.outputDir) }, 'Open output folder'));
   }
   if (actions.length) {
