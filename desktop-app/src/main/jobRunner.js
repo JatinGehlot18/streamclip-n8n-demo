@@ -3,6 +3,9 @@ const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
+const { paths: resourcePaths, tesseractInstallDir } = require('./resourcePaths');
+const { checkResourcesReady, updateYtDlp } = require('./setup');
+
 const STAGES = ['download', 'transcribe', 'score', 'select', 'render', 'notify'];
 
 // Matches the "=== <label> ===" lines printed by run_pipeline.py's run() helper.
@@ -41,12 +44,6 @@ function createJob(url) {
   };
 }
 
-function pythonExecutable(pipelineDir) {
-  return process.platform === 'win32'
-    ? path.join(pipelineDir, '.venv', 'Scripts', 'python.exe')
-    : path.join(pipelineDir, '.venv', 'bin', 'python');
-}
-
 function markStageDone(job, status) {
   if (job.currentStage && job.stages[job.currentStage].status === 'running') {
     job.stages[job.currentStage].status = status;
@@ -54,30 +51,46 @@ function markStageDone(job, status) {
   }
 }
 
-function runJob(job, settings, onUpdate) {
+async function runJob(job, settings, onUpdate) {
+  const pipelineDir = settings.pipelineDir;
+  const scriptPath = path.join(pipelineDir, 'scripts', 'run_pipeline.py');
+  const resources = resourcePaths();
+
+  const resourceStatus = checkResourcesReady();
+  if (!resourceStatus.allReady) {
+    job.status = 'error';
+    job.error = 'Bundled Python/ffmpeg/yt-dlp/Tesseract aren\'t installed yet — finish Setup first.';
+    onUpdate(job);
+    return job;
+  }
+  if (!fs.existsSync(scriptPath)) {
+    job.status = 'error';
+    job.error = `scripts/run_pipeline.py not found under ${pipelineDir} — check "Pipeline directory" in Settings.`;
+    onUpdate(job);
+    return job;
+  }
+
+  // Keep yt-dlp current before every run — this is the actual fix for YouTube's
+  // bot-detection 403s, which drift back as YouTube changes its checks. Best-effort:
+  // ignore failures (offline, rate-limited, etc.) and proceed with whatever's bundled.
+  await updateYtDlp();
+
   return new Promise((resolve) => {
-    const pipelineDir = settings.pipelineDir;
-    const pythonExe = pythonExecutable(pipelineDir);
-    const scriptPath = path.join(pipelineDir, 'scripts', 'run_pipeline.py');
-
-    if (!fs.existsSync(pythonExe)) {
-      job.status = 'error';
-      job.error = `Python not found at ${pythonExe} — check "Pipeline directory" in Settings (expects a .venv there, per the README setup).`;
-      onUpdate(job);
-      resolve(job);
-      return;
-    }
-    if (!fs.existsSync(scriptPath)) {
-      job.status = 'error';
-      job.error = `scripts/run_pipeline.py not found under ${pipelineDir} — check "Pipeline directory" in Settings.`;
-      onUpdate(job);
-      resolve(job);
-      return;
-    }
-
     const dataDir = path.join(app.getPath('userData'), 'data');
+    const tesseractDir = tesseractInstallDir();
+
+    const resourceBinDirs = [
+      resources.binDir,
+      resources.ytDlpDir,
+      tesseractDir,
+      resources.nvidiaCublasBin,
+      resources.nvidiaCudnnBin,
+    ];
+
     const env = {
       ...process.env,
+      PATH: [...resourceBinDirs, process.env.PATH].join(path.delimiter),
+      TESSDATA_PREFIX: path.join(tesseractDir, 'tessdata'),
       DATA_DIR: dataDir,
       DISCORD_WEBHOOK_URL: settings.discordWebhookUrl || '',
       OLLAMA_HOST: settings.ollamaHost,
@@ -99,7 +112,7 @@ function runJob(job, settings, onUpdate) {
     job.startedAt = new Date().toISOString();
     onUpdate(job);
 
-    const child = spawn(pythonExe, args, { cwd: pipelineDir, env });
+    const child = spawn(resources.pythonExe, args, { cwd: pipelineDir, env });
 
     let stdoutBuf = '';
     let stderrTail = '';

@@ -4,6 +4,7 @@ const path = require('path');
 const { getSettings, saveSettings } = require('./settingsStore');
 const { loadJobs, saveJobs, upsertJob } = require('./jobStore');
 const { createJob, runJob } = require('./jobRunner');
+const { checkResourcesReady, runAutoSetup, installTesseract } = require('./setup');
 
 let mainWindow;
 
@@ -40,6 +41,12 @@ function broadcastJob(job) {
   }
 }
 
+function broadcastSetupProgress(progress) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('setup:progress', progress);
+  }
+}
+
 app.whenReady().then(() => {
   reconcileInterruptedJobs();
   createWindow();
@@ -59,6 +66,28 @@ app.whenReady().then(() => {
     upsertJob(job);
     runJob(job, settings, broadcastJob);
     return job;
+  });
+
+  ipcMain.handle('setup:status', () => checkResourcesReady());
+
+  ipcMain.handle('setup:run', async () => {
+    const settings = getSettings();
+    const requirementsPath = path.join(settings.pipelineDir, 'requirements.txt');
+    try {
+      await runAutoSetup(requirementsPath, broadcastSetupProgress);
+    } catch (err) {
+      broadcastSetupProgress({ component: 'setup', status: 'error', message: err.message });
+    }
+    return checkResourcesReady();
+  });
+
+  ipcMain.handle('setup:installTesseract', async () => {
+    try {
+      await installTesseract(broadcastSetupProgress);
+    } catch (err) {
+      broadcastSetupProgress({ component: 'tesseract', status: 'error', message: err.message });
+    }
+    return checkResourcesReady();
   });
 
   app.on('activate', () => {

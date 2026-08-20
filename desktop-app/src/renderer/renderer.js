@@ -13,7 +13,17 @@ const SETTINGS_FIELDS = [
   'highlightCount', 'highlightPadSec', 'audioWeight', 'ocrWeight',
 ];
 
+// `key` matches checkResourcesReady()'s field names; `progressKey` matches the
+// `component` string setup.js sends over setup:progress — they differ for yt-dlp.
+const SETUP_COMPONENTS = [
+  { key: 'python', progressKey: 'python', label: 'Python + packages' },
+  { key: 'ffmpeg', progressKey: 'ffmpeg', label: 'ffmpeg' },
+  { key: 'ytDlp', progressKey: 'yt-dlp', label: 'yt-dlp' },
+  { key: 'tesseract', progressKey: 'tesseract', label: 'Tesseract (OCR)' },
+];
+
 let jobs = [];
+let setupStatus = { python: false, ffmpeg: false, ytDlp: false, tesseract: false, allReady: false };
 
 function el(tag, attrs = {}, children = []) {
   const node = document.createElement(tag);
@@ -82,12 +92,103 @@ function upsertJobLocal(job) {
 }
 
 async function submitUrl() {
+  if (!setupStatus.allReady) return;
   const input = document.getElementById('url-input');
   const url = input.value.trim();
   if (!url) return;
   input.value = '';
   const job = await window.api.submitJob(url);
   upsertJobLocal(job);
+}
+
+function updateProcessGating() {
+  document.getElementById('process-btn').disabled = !setupStatus.allReady;
+  document.getElementById('setup-nudge').hidden = setupStatus.allReady;
+}
+
+function renderSetupComponents() {
+  const container = document.getElementById('setup-components');
+  container.innerHTML = '';
+  SETUP_COMPONENTS.forEach((c) => {
+    const ready = !!setupStatus[c.key];
+    container.appendChild(el('div', { class: 'setup-component', 'data-progress-key': c.progressKey }, [
+      el('span', { class: 'name' }, c.label),
+      el('span', { class: `status ${ready ? 'ready' : ''}` }, ready ? 'Ready' : 'Not installed'),
+    ]));
+  });
+}
+
+function appendSetupLog(text) {
+  const log = document.getElementById('setup-log');
+  log.textContent += `${text}\n`;
+  log.scrollTop = log.scrollHeight;
+}
+
+async function refreshSetupStatus() {
+  setupStatus = await window.api.getSetupStatus();
+  renderSetupComponents();
+  updateProcessGating();
+}
+
+function formatSetupProgress(progress) {
+  const parts = [progress.component, progress.status];
+  if (progress.total) {
+    const pct = Math.round((progress.received / progress.total) * 100);
+    parts.push(`${pct}%`);
+  }
+  if (progress.message) parts.push(progress.message);
+  return parts.join(' — ');
+}
+
+function handleSetupProgress(progress) {
+  const row = document.querySelector(`.setup-component[data-progress-key="${progress.component}"]`);
+  if (row) {
+    const statusEl = row.querySelector('.status');
+    let text = progress.status;
+    if (progress.total) {
+      text += ` (${Math.round((progress.received / progress.total) * 100)}%)`;
+    }
+    statusEl.textContent = text;
+    statusEl.className = `status ${progress.status === 'error' ? 'error' : 'working'}`;
+  }
+
+  // Downloading fires per-chunk — logging every event would flood the log, so only the
+  // start/end of each phase gets a line there; live percentage lives on the row above.
+  if (progress.status !== 'downloading' || !progress.received) {
+    appendSetupLog(formatSetupProgress(progress));
+  }
+
+  if (['ready', 'installer-ready', 'error'].includes(progress.status)) {
+    refreshSetupStatus();
+  }
+}
+
+async function runSetup() {
+  const btn = document.getElementById('run-setup-btn');
+  btn.disabled = true;
+  appendSetupLog('Starting setup...');
+  try {
+    await window.api.runSetup();
+    appendSetupLog('Setup finished.');
+  } catch (err) {
+    appendSetupLog(`Setup failed: ${err.message || err}`);
+  }
+  btn.disabled = false;
+  await refreshSetupStatus();
+}
+
+async function runInstallTesseract() {
+  const btn = document.getElementById('install-tesseract-btn');
+  btn.disabled = true;
+  appendSetupLog('Installing Tesseract (watch for a Windows permission prompt)...');
+  try {
+    await window.api.installTesseract();
+    appendSetupLog('Tesseract install finished.');
+  } catch (err) {
+    appendSetupLog(`Tesseract install failed: ${err.message || err}`);
+  }
+  btn.disabled = false;
+  await refreshSetupStatus();
 }
 
 async function loadSettingsForm() {
@@ -130,10 +231,15 @@ window.addEventListener('DOMContentLoaded', () => {
     if (dir) document.getElementById('setting-pipelineDir').value = dir;
   });
   document.getElementById('tabbtn-home').addEventListener('click', () => switchTab('home'));
+  document.getElementById('tabbtn-setup').addEventListener('click', () => switchTab('setup'));
   document.getElementById('tabbtn-settings').addEventListener('click', () => switchTab('settings'));
+  document.getElementById('run-setup-btn').addEventListener('click', runSetup);
+  document.getElementById('install-tesseract-btn').addEventListener('click', runInstallTesseract);
 
   window.api.onJobProgress((job) => upsertJobLocal(job));
+  window.api.onSetupProgress(handleSetupProgress);
 
   refreshJobs();
   loadSettingsForm();
+  refreshSetupStatus();
 });

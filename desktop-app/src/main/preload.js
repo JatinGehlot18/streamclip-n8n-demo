@@ -12,4 +12,12 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.on('job:progress', listener);
     return () => ipcRenderer.removeListener('job:progress', listener);
   },
+  getSetupStatus: () => ipcRenderer.invoke('setup:status'),
+  runSetup: () => ipcRenderer.invoke('setup:run'),
+  installTesseract: () => ipcRenderer.invoke('setup:installTesseract'),
+  onSetupProgress: (callback) => {
+    const listener = (_event, progress) => callback(progress);
+    ipcRenderer.on('setup:progress', listener);
+    return () => ipcRenderer.removeListener('setup:progress', listener);
+  },
 });

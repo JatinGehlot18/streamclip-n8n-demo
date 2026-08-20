@@ -9,5 +9,8 @@
   },
   "devDependencies": {
     "electron": "^43.0.0"
+  },
+  "dependencies": {
+    "adm-zip": "^0.6.0"
   }
 }

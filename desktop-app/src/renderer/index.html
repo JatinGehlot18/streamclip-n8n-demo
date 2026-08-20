@@ -9,7 +9,9 @@
   <header class="tabs">
     <div class="brand">streamclip</div>
     <button id="tabbtn-home" class="tab-btn active">Home</button>
+    <button id="tabbtn-setup" class="tab-btn">Setup</button>
     <button id="tabbtn-settings" class="tab-btn">Settings</button>
+    <span id="setup-nudge" class="setup-nudge" hidden>Setup needed &rarr;</span>
   </header>
 
   <main>
@@ -21,10 +23,25 @@
       <div id="job-list" class="job-list"></div>
     </section>
 
+    <section id="tab-setup" class="tab-panel">
+      <p class="hint">
+        streamclip bundles its own Python, ffmpeg, and yt-dlp &mdash; nothing to install by
+        hand. Tesseract (OCR) needs one one-time click since it has to install to
+        <code>Program Files</code> (you'll see a single Windows permission prompt).
+      </p>
+      <div id="setup-components" class="setup-components"></div>
+      <div class="row">
+        <button id="run-setup-btn">Run setup</button>
+        <button id="install-tesseract-btn">Install OCR engine (one-time)</button>
+      </div>
+      <div id="setup-log" class="setup-log"></div>
+    </section>
+
     <section id="tab-settings" class="tab-panel">
       <form id="settings-form">
         <label>
-          Pipeline directory (the streamclip repo root, containing <code>.venv</code> and <code>scripts/</code>)
+          Pipeline directory (the streamclip repo root, containing <code>scripts/</code> and
+          <code>requirements.txt</code>)
           <div class="row">
             <input id="setting-pipelineDir" type="text" />
             <button type="button" id="pick-folder-btn">Browse&hellip;</button>
