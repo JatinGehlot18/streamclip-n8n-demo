@@ -7,6 +7,17 @@ contextBridge.exposeInMainWorld('api', {
   submitJob: (url) => ipcRenderer.invoke('job:submit', url),
   retryJob: (jobId) => ipcRenderer.invoke('job:retry', jobId),
   deleteJob: (jobId) => ipcRenderer.invoke('job:delete', jobId),
+  runAutomontage: (jobId, wizard) => ipcRenderer.invoke('job:automontage', jobId, wizard),
+  getHighlights: (jobId) => ipcRenderer.invoke('job:highlights', jobId),
+  windowMinimize: () => ipcRenderer.invoke('window:minimize'),
+  windowMaximizeToggle: () => ipcRenderer.invoke('window:maximizeToggle'),
+  windowClose: () => ipcRenderer.invoke('window:close'),
+  windowIsMaximized: () => ipcRenderer.invoke('window:isMaximized'),
+  onWindowState: (callback) => {
+    const listener = (_event, state) => callback(state);
+    ipcRenderer.on('window:state', listener);
+    return () => ipcRenderer.removeListener('window:state', listener);
+  },
   openPath: (targetPath) => ipcRenderer.invoke('shell:openPath', targetPath),
   pickFolder: () => ipcRenderer.invoke('dialog:pickFolder'),
   onJobProgress: (callback) => {

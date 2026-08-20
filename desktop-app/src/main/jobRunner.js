@@ -41,15 +41,21 @@ function createJob(url) {
     finishedAt: null,
     error: null,
     outputDir: null,
+    mediaPath: null,
   };
 }
 
-function markStageDone(job, status) {
-  if (job.currentStage && job.stages[job.currentStage].status === 'running') {
-    job.stages[job.currentStage].status = status;
-    job.stages[job.currentStage].endedAt = new Date().toISOString();
-    if (status === 'done') job.stages[job.currentStage].pct = 100;
-  }
+// Finalizes any stage still 'running' — used both when a new sequential stage starts
+// (only one can legitimately be running at that point) and when the whole process exits
+// (a safety net in case a concurrent stage's own completion signal never arrived).
+function finalizeAnyRunningStages(job, status) {
+  STAGES.forEach((key) => {
+    if (job.stages[key].status === 'running') {
+      job.stages[key].status = status;
+      job.stages[key].endedAt = new Date().toISOString();
+      if (status === 'done') job.stages[key].pct = 100;
+    }
+  });
 }
 
 // Dedup on the rounded integer so a stream of near-identical percentages (this fires per
@@ -149,11 +155,17 @@ async function runJob(job, settings, onUpdate, options = {}) {
       HIGHLIGHT_PAD_SEC: String(settings.highlightPadSec),
       AUDIO_WEIGHT: String(settings.audioWeight),
       OCR_WEIGHT: String(settings.ocrWeight),
+      RENDER_ENCODER: settings.renderEncoder || 'auto',
+      ...(options.wizard && options.wizard.maxMontageSec ? { MAX_MONTAGE_SEC: String(options.wizard.maxMontageSec) } : {}),
+      ...(options.wizard && options.wizard.clipOrdering ? { CLIP_ORDERING: options.wizard.clipOrdering } : {}),
+      ...(options.wizard && options.wizard.orientation ? { RENDER_ORIENTATION: options.wizard.orientation } : {}),
     };
 
     const args = [scriptPath, job.url];
     if (options.fromStage) args.push('--from', options.fromStage);
-    if (!settings.discordWebhookUrl) args.push('--skip-notify');
+    if (options.throughStage) args.push('--through', options.throughStage);
+    const wantsNotify = options.wizard ? options.wizard.notify : true;
+    if (!settings.discordWebhookUrl || !wantsNotify) args.push('--skip-notify');
 
     job.status = 'running';
     job.startedAt = new Date().toISOString();
@@ -164,20 +176,63 @@ async function runJob(job, settings, onUpdate, options = {}) {
     let stdoutBuf = '';
     let stderrTail = '';
 
+    // transcribe/score run concurrently (see run_pipeline.py's run_parallel) and forward
+    // their output prefixed with "[transcribe] "/"[score] " so it can never be confused
+    // with an unprefixed sequential-stage line even though the two processes' output
+    // interleaves unpredictably.
+    const TAG_LINE_RE = /^\[(transcribe|score)\]\s?(.*)$/;
+
+    function handleTaggedLine(stageKey, rest) {
+      const doneMatch = rest.match(/^__STAGE_DONE__\s+(-?\d+)$/);
+      if (doneMatch) {
+        const code = parseInt(doneMatch[1], 10);
+        const stage = job.stages[stageKey];
+        stage.status = code === 0 ? 'done' : 'error';
+        stage.endedAt = new Date().toISOString();
+        if (code === 0) stage.pct = 100;
+        onUpdate(job);
+        return;
+      }
+
+      const startMatch = rest.match(/^=== (.+) ===$/);
+      if (startMatch) {
+        job.currentStage = stageKey;
+        job.stages[stageKey].status = 'running';
+        job.stages[stageKey].startedAt = new Date().toISOString();
+        job.stages[stageKey].pct = 0;
+        onUpdate(job);
+        return;
+      }
+
+      const progressMatch = rest.match(/^PROGRESS\s+(\d+(?:\.\d+)?)$/);
+      if (progressMatch) {
+        updateStagePct(job, stageKey, parseFloat(progressMatch[1]), onUpdate);
+      }
+    }
+
     function handleLine(line) {
       const videoMatch = line.match(/^video_id=(\S+) platform=(\S+) media_path=(.+)$/);
       if (videoMatch) {
-        [, job.videoId, job.platform] = videoMatch;
+        [, job.videoId, job.platform, job.mediaPath] = videoMatch;
         job.outputDir = path.join(dataDir, 'output', job.videoId);
         onUpdate(job);
         return;
       }
 
+      const tagMatch = line.match(TAG_LINE_RE);
+      if (tagMatch) {
+        handleTaggedLine(tagMatch[1], tagMatch[2]);
+        return;
+      }
+
+      // Unprefixed lines only ever belong to a sequential stage (download/select/render/
+      // notify never overlap with anything), so the old "new stage starting means the
+      // previous one just finished" inference still holds here.
       const stageMatch = line.match(/^=== (.+) ===$/);
       if (stageMatch) {
         const stageKey = STAGE_LABELS[stageMatch[1]];
         if (stageKey) {
-          markStageDone(job, 'done');
+          finalizeAnyRunningStages(job, 'done');
           job.currentStage = stageKey;
           job.stages[stageKey].status = 'running';
           job.stages[stageKey].startedAt = new Date().toISOString();
@@ -197,8 +252,8 @@ async function runJob(job, settings, onUpdate, options = {}) {
         }
       }
 
-      // Our own scripts' "PROGRESS <pct>" convention (transcribe.py, score_highlights.py,
-      // render_clips.py) for stages that have a real, cheap-to-compute progress signal.
+      // Our own scripts' "PROGRESS <pct>" convention (render_clips.py, and any other
+      // sequential stage with a real, cheap-to-compute progress signal).
       const progressMatch = line.match(/^PROGRESS\s+(\d+(?:\.\d+)?)$/);
       if (progressMatch && job.currentStage) {
         updateStagePct(job, job.currentStage, parseFloat(progressMatch[1]), onUpdate);
@@ -228,10 +283,10 @@ async function runJob(job, settings, onUpdate, options = {}) {
     });
 
     child.on('close', (code) => {
-      markStageDone(job, code === 0 ? 'done' : 'error');
+      finalizeAnyRunningStages(job, code === 0 ? 'done' : 'error');
       job.finishedAt = new Date().toISOString();
       if (code === 0) {
-        job.status = 'done';
+        job.status = options.throughStage === 'score' ? 'analyzed' : 'done';
       } else {
         job.status = 'error';
         job.error = stderrTail.trim() || `python exited with code ${code}`;

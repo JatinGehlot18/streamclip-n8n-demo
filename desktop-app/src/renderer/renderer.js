@@ -10,8 +10,12 @@ const STAGES = [
 const SETTINGS_FIELDS = [
   'pipelineDir', 'discordWebhookUrl', 'ollamaHost', 'ollamaModel',
   'whisperModel', 'whisperDevice', 'scoreWindowSec', 'ocrIntervalSec',
-  'highlightCount', 'highlightPadSec', 'audioWeight', 'ocrWeight',
+  'highlightCount', 'highlightPadSec', 'audioWeight', 'ocrWeight', 'renderEncoder',
 ];
+
+const AUDIO_EVENT_NAMES = new Set(['loudness-peak']);
+
+const WIZARD_STEPS = ['orientation', 'length', 'ordering', 'export'];
 
 // `key` matches checkResourcesReady()'s field names; `progressKey` matches the
 // `component` string setup.js sends over setup:progress — they differ for yt-dlp.
@@ -39,33 +43,58 @@ function el(tag, attrs = {}, children = []) {
   return node;
 }
 
+function toFileUrl(p) {
+  if (!p) return null;
+  const normalized = p.replace(/\\/g, '/');
+  return `file:///${normalized.replace(/^\/+/, '')}`;
+}
+
 function stagePipClass(stage) {
   const status = stage && stage.status;
   return `pip ${status === 'done' || status === 'running' || status === 'error' ? status : 'pending'}`;
 }
 
-// Current stage's own pct, when the pipeline reports one (download %, transcribe %, score
-// %, render %) — null for stages with no granular signal (select/notify, single network
-// calls with nothing meaningful to report mid-flight).
+// transcribe+score can run concurrently (see run_pipeline.py's run_parallel), so more
+// than one stage can be 'running' at once — everything below returns/renders a list
+// instead of assuming a single "current" stage.
+function runningStages(job) {
+  if (job.status !== 'running') return [];
+  return STAGES.filter((s) => job.stages[s.key] && job.stages[s.key].status === 'running');
+}
+
+// A single running stage's own pct (download %, transcribe %, score %, render %) — null
+// for stages with no granular signal (select/notify, single network calls with nothing
+// meaningful to report mid-flight). Only meaningful when exactly one stage is running.
 function runningStagePct(job) {
-  if (job.status !== 'running' || !job.currentStage) return null;
-  const stage = job.stages[job.currentStage];
+  const running = runningStages(job);
+  if (running.length !== 1) return null;
+  const stage = job.stages[running[0].key];
   return stage && typeof stage.pct === 'number' ? stage.pct : null;
 }
 
 function currentStageLabel(job) {
-  const stage = STAGES.find((s) => s.key === job.currentStage);
   if (job.status === 'queued') return 'Queued';
+  if (job.status === 'analyzed') return 'Analyzed — ready to review';
   if (job.status === 'done') return 'Done';
-  if (job.status === 'error') return stage ? `Failed at ${stage.label}` : 'Failed';
-  if (!stage) return 'Starting…';
-  const pct = runningStagePct(job);
-  return pct === null ? `Running: ${stage.label}` : `Running: ${stage.label} (${pct}%)`;
+  if (job.status === 'error') {
+    // Look for the stage that actually has status 'error', not just job.currentStage —
+    // when transcribe/score ran concurrently, the one that failed isn't necessarily the
+    // one that started last.
+    const failedStage = STAGES.find((s) => job.stages[s.key] && job.stages[s.key].status === 'error');
+    return failedStage ? `Failed at ${failedStage.label}` : 'Failed';
+  }
+  const running = runningStages(job);
+  if (running.length === 0) return 'Starting…';
+  return `Running: ${running.map((s) => {
+    const pct = job.stages[s.key].pct;
+    return typeof pct === 'number' ? `${s.label} (${pct}%)` : s.label;
+  }).join(', ')}`;
 }
 
-// Overall job completion: completed stages count fully, and the in-progress stage uses
-// its own real percentage when the pipeline reports one, otherwise falls back to half
-// credit — still an honest fraction either way, never a fabricated smooth number.
+// Overall job completion: completed stages count fully, each in-progress stage uses its
+// own real percentage when the pipeline reports one (summed, since more than one can be
+// running at once), otherwise falls back to half credit — still an honest fraction
+// either way, never a fabricated smooth number.
 function stageProgress(job) {
   const total = STAGES.length;
   let done = 0;
@@ -74,7 +103,7 @@ function stageProgress(job) {
     const st = job.stages && job.stages[s.key];
     if (!st) return;
     if (st.status === 'done') done += 1;
-    else if (st.status === 'running') partial = typeof st.pct === 'number' ? st.pct / 100 : 0.5;
+    else if (st.status === 'running') partial += typeof st.pct === 'number' ? st.pct / 100 : 0.5;
   });
   const pct = Math.min(100, Math.round(((done + partial) / total) * 100));
   return { done, total, pct };
@@ -106,7 +135,7 @@ function renderJobRow(job) {
   const progress = stageProgress(job);
   const stagePct = runningStagePct(job);
 
-  const isFinished = job.status === 'done' || job.status === 'error';
+  const isFinished = job.status === 'done' || job.status === 'error' || job.status === 'analyzed';
 
   const row = el('div', { class: 'job-row' }, [
     el('div', { class: 'job-main' }, [
@@ -142,6 +171,9 @@ function renderJobRow(job) {
   if (job.status === 'error') {
     actions.push(el('button', { onclick: () => retryJob(job.id) }, `Retry from ${STAGES.find((s) => s.key === firstIncompleteStageKey(job))?.label || 'start'}`));
   }
+  if (job.status === 'analyzed' || job.status === 'done') {
+    actions.push(el('button', { onclick: () => openHighlights(job.id) }, 'View Highlights'));
+  }
   // Gated on download being done: the output folder is created up front now, but there's
   // nothing in it worth opening until at least the download has finished.
   if (job.outputDir && job.stages.download && job.stages.download.status === 'done') {
@@ -172,6 +204,12 @@ function renderJobs() {
 async function refreshJobs() {
   jobs = await window.api.listJobs();
   renderJobs();
+  // Keep an open Highlights view in sync with live job updates (e.g. an Automontage
+  // that was triggered from here finishing while the user is still looking at it).
+  if (highlightsJobId) {
+    const job = jobs.find((j) => j.id === highlightsJobId);
+    if (job) updateAutomontageButtonState(job);
+  }
 }
 
 function upsertJobLocal(job) {
@@ -179,6 +217,225 @@ function upsertJobLocal(job) {
   if (idx >= 0) jobs[idx] = job;
   else jobs.unshift(job);
   renderJobs();
+}
+
+// --- Highlights view ---
+
+let highlightsJobId = null;
+let highlightsData = { events: null, candidates: null, mediaPath: null };
+let highlightsSearchTerm = '';
+let highlightsSort = 'hype';
+let disabledEventNames = new Set();
+
+function classifyEvent(eventName) {
+  return AUDIO_EVENT_NAMES.has(eventName) ? 'audio' : 'video';
+}
+
+function formatTimestamp(seconds) {
+  const total = Math.max(0, Math.round(seconds));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const pad = (n) => String(n).padStart(2, '0');
+  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+}
+
+function collectEventCounts() {
+  const counts = {};
+  (highlightsData.candidates || []).forEach((c) => {
+    (c.events || []).forEach((e) => { counts[e.eventName] = (counts[e.eventName] || 0) + 1; });
+  });
+  return counts;
+}
+
+function renderEventsFilterPopover() {
+  const counts = collectEventCounts();
+  const audioNames = Object.keys(counts).filter((n) => classifyEvent(n) === 'audio').sort();
+  const videoNames = Object.keys(counts).filter((n) => classifyEvent(n) === 'video').sort();
+
+  const buildRow = (name) => {
+    // `checked` is a boolean DOM property, not an attribute — el()'s setAttribute would
+    // stringify `null` to the literal text "null" (still truthy), so set it directly.
+    const checkbox = el('input', {
+      type: 'checkbox',
+      onchange: (e) => {
+        if (e.target.checked) disabledEventNames.delete(name);
+        else disabledEventNames.add(name);
+        renderHighlightsList();
+        updateEventsCountBadge();
+      },
+    });
+    checkbox.checked = !disabledEventNames.has(name);
+    return el('label', { class: 'events-filter-row' }, [checkbox, name, el('span', { class: 'count-badge' }, String(counts[name]))]);
+  };
+
+  const audioList = document.getElementById('events-filter-audio-list');
+  audioList.innerHTML = '';
+  audioNames.forEach((n) => audioList.appendChild(buildRow(n)));
+  if (audioNames.length === 0) audioList.appendChild(el('div', { class: 'hint' }, 'none detected'));
+
+  const videoList = document.getElementById('events-filter-video-list');
+  videoList.innerHTML = '';
+  videoNames.forEach((n) => videoList.appendChild(buildRow(n)));
+  if (videoNames.length === 0) videoList.appendChild(el('div', { class: 'hint' }, 'none detected'));
+}
+
+function updateEventsCountBadge() {
+  const total = (highlightsData.candidates || []).reduce((sum, c) => sum + (c.events || []).length, 0);
+  document.getElementById('events-count-badge').textContent = String(total);
+}
+
+function renderHighlightsList() {
+  const list = document.getElementById('highlights-list');
+  list.innerHTML = '';
+  let candidates = [...(highlightsData.candidates || [])];
+
+  if (highlightsSort === 'time') candidates.sort((a, b) => a.start - b.start);
+  else candidates.sort((a, b) => (b.hypeScore || 0) - (a.hypeScore || 0));
+
+  if (candidates.length === 0) {
+    list.appendChild(el('div', { class: 'hint' }, 'No highlights yet.'));
+    return;
+  }
+
+  const term = highlightsSearchTerm.trim().toLowerCase();
+  let shown = 0;
+
+  candidates.forEach((c) => {
+    const events = c.events || [];
+    const visibleEvents = events.filter((e) => !disabledEventNames.has(e.eventName));
+    if (events.length > 0 && visibleEvents.length === 0) return; // every event on this moment got filtered out
+    if (term && !(c.transcript || '').toLowerCase().includes(term)) return;
+
+    shown += 1;
+    const counts = {};
+    visibleEvents.forEach((e) => { counts[e.eventName] = (counts[e.eventName] || 0) + 1; });
+    const chips = Object.entries(counts).map(([name, count]) =>
+      el('span', { class: `event-chip ${classifyEvent(name)}` }, [name, el('span', { class: 'count-badge' }, String(count))]));
+
+    const duration = Math.round(c.end - c.start);
+    const thumbUrl = toFileUrl(c.thumbnail);
+
+    list.appendChild(el('div', { class: 'highlight-card' }, [
+      el('div', {
+        class: 'highlight-thumb',
+        style: thumbUrl ? `background-image:url('${thumbUrl}')` : '',
+      }, [
+        el('span', { class: 'highlight-thumb-time' }, formatTimestamp(c.start)),
+        el('span', { class: 'highlight-thumb-duration' }, `${duration}s`),
+      ]),
+      el('div', { class: 'highlight-card-body' }, [
+        el('div', { class: 'highlight-card-top' }, [
+          el('span', { class: 'hype-score' }, `Hype ${Math.round(c.hypeScore || 0)}`),
+        ]),
+        c.transcript ? el('div', { class: 'highlight-transcript' }, `"${c.transcript}"`) : null,
+        el('div', { class: 'event-chips' }, chips),
+      ]),
+    ]));
+  });
+
+  if (shown === 0) {
+    list.appendChild(el('div', { class: 'hint' }, 'No moments match the current filters.'));
+  }
+}
+
+function updateAutomontageButtonState(job) {
+  const btn = document.getElementById('open-automontage-btn');
+  btn.disabled = !(job && (job.status === 'analyzed' || job.status === 'done'));
+}
+
+async function openHighlights(jobId) {
+  highlightsJobId = jobId;
+  disabledEventNames = new Set();
+  highlightsSearchTerm = '';
+  document.getElementById('highlights-search').value = '';
+  const job = jobs.find((j) => j.id === jobId);
+  document.getElementById('highlights-title').textContent = job ? (job.videoId || job.url) : 'Highlights';
+  updateAutomontageButtonState(job);
+
+  highlightsData = await window.api.getHighlights(jobId);
+  renderEventsFilterPopover();
+  updateEventsCountBadge();
+  renderHighlightsList();
+
+  const video = document.getElementById('highlights-video');
+  const emptyMsg = document.getElementById('highlights-preview-empty');
+  const mediaUrl = toFileUrl(highlightsData.mediaPath);
+  if (mediaUrl) {
+    video.src = mediaUrl;
+    video.hidden = false;
+    emptyMsg.hidden = true;
+  } else {
+    video.removeAttribute('src');
+    video.hidden = true;
+    emptyMsg.hidden = false;
+  }
+
+  switchView('highlights');
+}
+
+// --- Automontage wizard ---
+
+let wizardStepIndex = 0;
+let wizardJobId = null;
+
+function renderWizardDots() {
+  const dots = document.getElementById('wizard-step-dots');
+  dots.innerHTML = '';
+  WIZARD_STEPS.forEach((_, i) => {
+    dots.appendChild(el('span', { class: i === wizardStepIndex ? 'active' : '' }));
+  });
+}
+
+function showWizardStep(index) {
+  wizardStepIndex = index;
+  WIZARD_STEPS.forEach((_, i) => {
+    document.getElementById(`wizard-step-${i + 1}`).hidden = i !== index;
+  });
+  document.getElementById('wizard-back-btn').disabled = index === 0;
+  document.getElementById('wizard-next-btn').textContent = index === WIZARD_STEPS.length - 1 ? 'Export' : 'Next';
+  renderWizardDots();
+}
+
+function formatMinutesSeconds(totalSec) {
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+function openAutomontageWizard() {
+  if (!highlightsJobId) return;
+  wizardJobId = highlightsJobId;
+  showWizardStep(0);
+  document.getElementById('automontage-modal').hidden = false;
+}
+
+function closeAutomontageWizard() {
+  document.getElementById('automontage-modal').hidden = true;
+}
+
+async function submitAutomontage() {
+  const orientation = document.querySelector('input[name="orientation"]:checked').value;
+  const maxMontageSec = Number(document.getElementById('wizard-max-length').value);
+  const clipOrdering = document.querySelector('input[name="ordering"]:checked').value;
+  const notify = document.getElementById('wizard-notify').checked;
+
+  closeAutomontageWizard();
+  const job = await window.api.runAutomontage(wizardJobId, { orientation, maxMontageSec, clipOrdering, notify });
+  upsertJobLocal(job);
+  switchView('home');
+}
+
+async function handleWizardNext() {
+  if (wizardStepIndex === WIZARD_STEPS.length - 1) {
+    await submitAutomontage();
+    return;
+  }
+  showWizardStep(wizardStepIndex + 1);
+}
+
+function handleWizardBack() {
+  if (wizardStepIndex > 0) showWizardStep(wizardStepIndex - 1);
 }
 
 async function submitUrl() {
@@ -303,11 +560,14 @@ async function saveSettingsForm(event) {
   setTimeout(() => { savedMsg.textContent = ''; }, 2000);
 }
 
-function switchTab(tab) {
-  document.querySelectorAll('.tab-panel').forEach((panel) => panel.classList.remove('active'));
-  document.querySelectorAll('.tab-btn').forEach((btn) => btn.classList.remove('active'));
-  document.getElementById(`tab-${tab}`).classList.add('active');
-  document.getElementById(`tabbtn-${tab}`).classList.add('active');
+// --- View switching (sidebar-driven; Highlights is reached from a job row, not the nav) ---
+
+function switchView(view) {
+  document.querySelectorAll('.view').forEach((panel) => panel.classList.remove('active'));
+  document.getElementById(`view-${view}`).classList.add('active');
+  document.querySelectorAll('.sidebar-item[id^="nav-"]').forEach((btn) => btn.classList.remove('active'));
+  const navId = { home: 'nav-sources', setup: 'nav-setup', settings: 'nav-settings' }[view];
+  if (navId) document.getElementById(navId).classList.add('active');
 }
 
 window.addEventListener('DOMContentLoaded', () => {
@@ -320,11 +580,41 @@ window.addEventListener('DOMContentLoaded', () => {
     const dir = await window.api.pickFolder();
     if (dir) document.getElementById('setting-pipelineDir').value = dir;
   });
-  document.getElementById('tabbtn-home').addEventListener('click', () => switchTab('home'));
-  document.getElementById('tabbtn-setup').addEventListener('click', () => switchTab('setup'));
-  document.getElementById('tabbtn-settings').addEventListener('click', () => switchTab('settings'));
+
+  document.getElementById('nav-sources').addEventListener('click', () => switchView('home'));
+  document.getElementById('nav-setup').addEventListener('click', () => switchView('setup'));
+  document.getElementById('nav-settings').addEventListener('click', () => switchView('settings'));
   document.getElementById('run-setup-btn').addEventListener('click', runSetup);
   document.getElementById('install-tesseract-btn').addEventListener('click', runInstallTesseract);
+
+  document.getElementById('highlights-back-btn').addEventListener('click', () => switchView('home'));
+  document.getElementById('open-automontage-btn').addEventListener('click', openAutomontageWizard);
+  document.getElementById('highlights-search').addEventListener('input', (event) => {
+    highlightsSearchTerm = event.target.value;
+    renderHighlightsList();
+  });
+  document.getElementById('highlights-sort').addEventListener('change', (event) => {
+    highlightsSort = event.target.value;
+    renderHighlightsList();
+  });
+  const eventsFilterBtn = document.getElementById('events-filter-btn');
+  const eventsFilterPopover = document.getElementById('events-filter-popover');
+  eventsFilterBtn.addEventListener('click', () => { eventsFilterPopover.hidden = !eventsFilterPopover.hidden; });
+  document.addEventListener('click', (event) => {
+    if (!eventsFilterPopover.hidden && !event.target.closest('.events-filter')) eventsFilterPopover.hidden = true;
+  });
+
+  document.getElementById('automontage-close-btn').addEventListener('click', closeAutomontageWizard);
+  document.getElementById('wizard-back-btn').addEventListener('click', handleWizardBack);
+  document.getElementById('wizard-next-btn').addEventListener('click', handleWizardNext);
+  const maxLengthInput = document.getElementById('wizard-max-length');
+  maxLengthInput.addEventListener('input', () => {
+    document.getElementById('wizard-max-length-label').textContent = formatMinutesSeconds(Number(maxLengthInput.value));
+  });
+
+  document.getElementById('win-min').addEventListener('click', () => window.api.windowMinimize());
+  document.getElementById('win-max').addEventListener('click', () => window.api.windowMaximizeToggle());
+  document.getElementById('win-close').addEventListener('click', () => window.api.windowClose());
 
   window.api.onJobProgress((job) => upsertJobLocal(job));
   window.api.onSetupProgress(handleSetupProgress);

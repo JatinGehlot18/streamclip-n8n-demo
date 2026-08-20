@@ -15,6 +15,7 @@ const DEFAULTS = {
   highlightPadSec: 6,
   audioWeight: 0.6,
   ocrWeight: 0.4,
+  renderEncoder: 'auto',
 };
 
 function configPath() {

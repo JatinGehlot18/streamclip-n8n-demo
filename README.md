@@ -4,6 +4,10 @@ Local, no-API-cost pipeline: watches a YouTube/Twitch channel, and when a stream
 downloads the VOD, finds highlight moments, cuts a highlight reel + vertical Shorts,
 writes a title/description with a local LLM, and pings Discord for manual review.
 
+This README covers the CLI + n8n path below. There's also a self-installing Windows
+desktop app in [`desktop-app/`](desktop-app/) with no manual setup required — see
+[CLAUDE.md](CLAUDE.md) for its architecture, decisions, and current status.
+
 n8n is the orchestrator. It runs **natively** (not Docker) so its Execute Command nodes
 can call ffmpeg/yt-dlp/Ollama directly on the host with GPU acceleration.
 

@@ -17,6 +17,23 @@
       "CLUTCH",
       "MVP",
       "GG"
-    ]
+    ],
+    "eventMap": {
+      "ACE": "kill",
+      "MULTIKILL": "kill",
+      "MULTI KILL": "kill",
+      "DOUBLE KILL": "kill",
+      "TRIPLE KILL": "kill",
+      "QUADRA KILL": "kill",
+      "PENTAKILL": "kill",
+      "PENTA KILL": "kill",
+      "VICTORY": "victory",
+      "VICTORY ROYALE": "victory",
+      "ELIMINATED": "death",
+      "WINNER WINNER": "victory",
+      "CLUTCH": "clutch",
+      "MVP": "mvp",
+      "GG": "gameEnd"
+    }
   }
 }
