@@ -75,16 +75,39 @@ async function retryJob(id) {
   upsertJobLocal(job);
 }
 
+function removeJobLocal(id) {
+  jobs = jobs.filter((j) => j.id !== id);
+  renderJobs();
+}
+
+async function deleteJobRow(id) {
+  try {
+    await window.api.deleteJob(id);
+    removeJobLocal(id);
+  } catch (err) {
+    alert(err.message || 'Could not delete this job.');
+  }
+}
+
 function renderJobRow(job) {
   const pips = STAGES.map((s) => el('span', { class: stagePipClass(job.stages && job.stages[s.key]), title: s.label }));
   const title = job.videoId ? `${job.platform || ''} · ${job.videoId}` : job.url;
   const progress = stageProgress(job);
+
+  const isFinished = job.status === 'done' || job.status === 'error';
 
   const row = el('div', { class: 'job-row' }, [
     el('div', { class: 'job-main' }, [
       el('span', { class: 'job-title', title: job.url }, title),
       el('div', { class: 'pips' }, pips),
       el('span', { class: `badge ${job.status}` }, job.status),
+      isFinished
+        ? el('button', {
+          class: 'job-delete-btn',
+          title: 'Remove from history',
+          onclick: () => deleteJobRow(job.id),
+        }, '×')
+        : null,
     ]),
     el('div', { class: 'progress-track' }, [
       el('div', { class: `progress-fill ${job.status}`, style: `width:${progress.pct}%` }),

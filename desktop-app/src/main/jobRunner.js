@@ -118,6 +118,11 @@ async function runJob(job, settings, onUpdate, options = {}) {
     const env = {
       ...process.env,
       PATH: [...resourceBinDirs, process.env.PATH].join(path.delimiter),
+      // Python fully block-buffers stdout when it isn't attached to a real terminal
+      // (exactly the case here, piped from Electron) — without this, the "=== Stage ==="
+      // markers we depend on for live progress can sit in Python's internal buffer and
+      // only surface all at once when it flushes, instead of as each stage starts.
+      PYTHONUNBUFFERED: '1',
       TESSDATA_PREFIX: path.join(tesseractDir, 'tessdata'),
       DATA_DIR: dataDir,
       DISCORD_WEBHOOK_URL: settings.discordWebhookUrl || '',

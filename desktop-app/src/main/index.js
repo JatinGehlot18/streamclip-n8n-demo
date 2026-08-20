@@ -2,7 +2,7 @@ const { app, BrowserWindow, ipcMain, shell, dialog } = require('electron');
 const path = require('path');
 
 const { getSettings, saveSettings } = require('./settingsStore');
-const { loadJobs, saveJobs, upsertJob } = require('./jobStore');
+const { loadJobs, saveJobs, upsertJob, deleteJob } = require('./jobStore');
 const { createJob, runJob, firstIncompleteStage, prepareRetry } = require('./jobRunner');
 const { checkResourcesReady, runAutoSetup, installTesseract } = require('./setup');
 
@@ -79,6 +79,14 @@ app.whenReady().then(() => {
     upsertJob(job);
     runJob(job, settings, broadcastJob, { fromStage });
     return job;
+  });
+
+  ipcMain.handle('job:delete', (_event, jobId) => {
+    const job = loadJobs().find((j) => j.id === jobId);
+    if (job && (job.status === 'running' || job.status === 'queued')) {
+      throw new Error('Can\'t delete a job that\'s still running.');
+    }
+    return deleteJob(jobId);
   });
 
   ipcMain.handle('setup:status', () => checkResourcesReady());

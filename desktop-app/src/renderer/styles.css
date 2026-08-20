@@ -145,6 +145,21 @@ button:hover { filter: brightness(1.08); }
 .badge.done { color: var(--done); border-color: var(--done); }
 .badge.error { color: var(--error); border-color: var(--error); }
 
+.job-delete-btn {
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1;
+  padding: 2px 6px;
+  border-radius: 6px;
+}
+
+.job-delete-btn:hover {
+  color: var(--error);
+  background: var(--panel);
+}
+
 .progress-track {
   margin-top: 8px;
   height: 6px;

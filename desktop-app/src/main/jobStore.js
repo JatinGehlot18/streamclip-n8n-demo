@@ -31,4 +31,10 @@ function upsertJob(job) {
   return job;
 }
 
-module.exports = { loadJobs, saveJobs, upsertJob };
+function deleteJob(id) {
+  const jobs = loadJobs().filter((j) => j.id !== id);
+  saveJobs(jobs);
+  return jobs;
+}
+
+module.exports = { loadJobs, saveJobs, upsertJob, deleteJob };

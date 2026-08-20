@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('api', {
   listJobs: () => ipcRenderer.invoke('job:list'),
   submitJob: (url) => ipcRenderer.invoke('job:submit', url),
   retryJob: (jobId) => ipcRenderer.invoke('job:retry', jobId),
+  deleteJob: (jobId) => ipcRenderer.invoke('job:delete', jobId),
   openPath: (targetPath) => ipcRenderer.invoke('shell:openPath', targetPath),
   pickFolder: () => ipcRenderer.invoke('dialog:pickFolder'),
   onJobProgress: (callback) => {
