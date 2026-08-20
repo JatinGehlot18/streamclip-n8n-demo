@@ -11,6 +11,8 @@ Usage:
   python scripts/run_pipeline.py "<url>" --skip-download   (reuse data/raw/<id>.mp4)
   python scripts/run_pipeline.py "<url>" --skip-notify      (skip Discord post)
   python scripts/run_pipeline.py "<url>" --only transcribe  (run one stage only)
+  python scripts/run_pipeline.py "<url>" --from render      (resume from a stage onward,
+                                                               reusing earlier outputs)
 """
 from __future__ import annotations
 
@@ -39,13 +41,20 @@ def main() -> None:
     parser.add_argument("--skip-download", action="store_true", help="Reuse an already-downloaded file in data/raw/")
     parser.add_argument("--skip-notify", action="store_true", help="Skip the Discord notification step")
     parser.add_argument("--only", choices=STAGES, help="Run a single stage only (assumes earlier stages already ran)")
+    parser.add_argument("--from", dest="from_stage", choices=STAGES,
+                         help="Resume from this stage onward, reusing earlier stages' outputs already on disk")
     args = parser.parse_args()
 
     video_id, platform = extract_video_id(args.video_url)
     media_path = RAW_DIR / f"{video_id}.mp4"
     print(f"video_id={video_id} platform={platform} media_path={media_path}")
 
-    stages_to_run = [args.only] if args.only else STAGES
+    if args.only:
+        stages_to_run = [args.only]
+    elif args.from_stage:
+        stages_to_run = STAGES[STAGES.index(args.from_stage):]
+    else:
+        stages_to_run = STAGES
 
     if "download" in stages_to_run and not args.skip_download:
         run([

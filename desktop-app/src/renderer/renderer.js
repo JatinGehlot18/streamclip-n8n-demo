@@ -44,9 +44,41 @@ function stagePipClass(stage) {
   return `pip ${status === 'done' || status === 'running' || status === 'error' ? status : 'pending'}`;
 }
 
+function currentStageLabel(job) {
+  const stage = STAGES.find((s) => s.key === job.currentStage);
+  if (job.status === 'queued') return 'Queued';
+  if (job.status === 'done') return 'Done';
+  if (job.status === 'error') return stage ? `Failed at ${stage.label}` : 'Failed';
+  return stage ? `Running: ${stage.label}` : 'Starting…';
+}
+
+// The pipeline doesn't report fine-grained progress within a stage (no percentage from
+// Whisper transcription, OCR scoring, etc.), so this counts completed stages and gives
+// the in-progress one half credit — an honest fraction, not a fabricated smooth number.
+function stageProgress(job) {
+  const total = STAGES.length;
+  let done = 0;
+  let partial = 0;
+  STAGES.forEach((s) => {
+    const st = job.stages && job.stages[s.key];
+    if (!st) return;
+    if (st.status === 'done') done += 1;
+    else if (st.status === 'running') partial = 0.5;
+  });
+  const pct = Math.min(100, Math.round(((done + partial) / total) * 100));
+  return { done, total, pct };
+}
+
+async function retryJob(id) {
+  if (!setupStatus.allReady) return;
+  const job = await window.api.retryJob(id);
+  upsertJobLocal(job);
+}
+
 function renderJobRow(job) {
   const pips = STAGES.map((s) => el('span', { class: stagePipClass(job.stages && job.stages[s.key]), title: s.label }));
   const title = job.videoId ? `${job.platform || ''} · ${job.videoId}` : job.url;
+  const progress = stageProgress(job);
 
   const row = el('div', { class: 'job-row' }, [
     el('div', { class: 'job-main' }, [
@@ -54,19 +86,33 @@ function renderJobRow(job) {
       el('div', { class: 'pips' }, pips),
       el('span', { class: `badge ${job.status}` }, job.status),
     ]),
+    el('div', { class: 'progress-track' }, [
+      el('div', { class: `progress-fill ${job.status}`, style: `width:${progress.pct}%` }),
+    ]),
+    el('div', { class: 'job-stage-label' }, `${currentStageLabel(job)} — ${progress.done}/${progress.total} stages (${progress.pct}%)`),
   ]);
 
   if (job.status === 'error' && job.error) {
     row.appendChild(el('div', { class: 'job-error' }, job.error));
   }
 
+  const actions = [];
+  if (job.status === 'error') {
+    actions.push(el('button', { onclick: () => retryJob(job.id) }, `Retry from ${STAGES.find((s) => s.key === firstIncompleteStageKey(job))?.label || 'start'}`));
+  }
   if (job.outputDir) {
-    row.appendChild(el('div', { class: 'job-actions' }, [
-      el('button', { onclick: () => window.api.openPath(job.outputDir) }, 'Open output folder'),
-    ]));
+    actions.push(el('button', { onclick: () => window.api.openPath(job.outputDir) }, 'Open output folder'));
+  }
+  if (actions.length) {
+    row.appendChild(el('div', { class: 'job-actions' }, actions));
   }
 
   return row;
+}
+
+function firstIncompleteStageKey(job) {
+  const found = STAGES.find((s) => !job.stages || !job.stages[s.key] || job.stages[s.key].status !== 'done');
+  return found ? found.key : STAGES[0].key;
 }
 
 function renderJobs() {

@@ -145,6 +145,29 @@ button:hover { filter: brightness(1.08); }
 .badge.done { color: var(--done); border-color: var(--done); }
 .badge.error { color: var(--error); border-color: var(--error); }
 
+.progress-track {
+  margin-top: 8px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--pending);
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%;
+  background: var(--running);
+  transition: width 0.3s ease;
+}
+
+.progress-fill.done { background: var(--done); }
+.progress-fill.error { background: var(--error); }
+
+.job-stage-label {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
 .job-error {
   margin-top: 8px;
   font-size: 12px;

@@ -3,7 +3,7 @@ const path = require('path');
 
 const { getSettings, saveSettings } = require('./settingsStore');
 const { loadJobs, saveJobs, upsertJob } = require('./jobStore');
-const { createJob, runJob } = require('./jobRunner');
+const { createJob, runJob, firstIncompleteStage, prepareRetry } = require('./jobRunner');
 const { checkResourcesReady, runAutoSetup, installTesseract } = require('./setup');
 
 let mainWindow;
@@ -65,6 +65,19 @@ app.whenReady().then(() => {
     const job = createJob(url);
     upsertJob(job);
     runJob(job, settings, broadcastJob);
+    return job;
+  });
+
+  ipcMain.handle('job:retry', async (_event, jobId) => {
+    const settings = getSettings();
+    const jobs = loadJobs();
+    const job = jobs.find((j) => j.id === jobId);
+    if (!job) throw new Error(`Job ${jobId} not found`);
+
+    const fromStage = firstIncompleteStage(job);
+    prepareRetry(job, fromStage);
+    upsertJob(job);
+    runJob(job, settings, broadcastJob, { fromStage });
     return job;
   });
 

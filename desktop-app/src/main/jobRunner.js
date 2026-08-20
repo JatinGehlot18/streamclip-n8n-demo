@@ -51,7 +51,29 @@ function markStageDone(job, status) {
   }
 }
 
-async function runJob(job, settings, onUpdate) {
+// The first stage that isn't 'done' is where a failed (or interrupted) run stopped
+// making progress — resuming from there (via run_pipeline.py's --from) skips redoing
+// already-finished stages, which matters most for the slow ones (transcribe).
+function firstIncompleteStage(job) {
+  return STAGES.find((s) => job.stages[s].status !== 'done') || STAGES[0];
+}
+
+// Mutates `job` in place for a retry: stages before `fromStage` are left as they were
+// (already 'done'), `fromStage` onward are reset to 'pending' so the UI doesn't keep
+// showing the previous attempt's error/running state on a stage about to re-run.
+function prepareRetry(job, fromStage) {
+  const idx = STAGES.indexOf(fromStage);
+  STAGES.forEach((stage, i) => {
+    if (i >= idx) job.stages[stage] = { status: 'pending' };
+  });
+  job.currentStage = null;
+  job.status = 'queued';
+  job.error = null;
+  job.finishedAt = null;
+  return job;
+}
+
+async function runJob(job, settings, onUpdate, options = {}) {
   const pipelineDir = settings.pipelineDir;
   const scriptPath = path.join(pipelineDir, 'scripts', 'run_pipeline.py');
   const resources = resourcePaths();
@@ -112,6 +134,7 @@ async function runJob(job, settings, onUpdate) {
     };
 
     const args = [scriptPath, job.url];
+    if (options.fromStage) args.push('--from', options.fromStage);
     if (!settings.discordWebhookUrl) args.push('--skip-notify');
 
     job.status = 'running';
@@ -182,4 +205,4 @@ async function runJob(job, settings, onUpdate) {
   });
 }
 
-module.exports = { STAGES, createJob, runJob };
+module.exports = { STAGES, createJob, runJob, firstIncompleteStage, prepareRetry };
