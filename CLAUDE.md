@@ -136,6 +136,16 @@ Auto Montages/<export_id>/
   (e.g. X2Pro), a known industry interchange gap this session didn't know about
   going in. Output extension is `.xml`, not `.fcpxml`.
 
+  Second round-trip bug, also found by the user: after fixing the format, the XML
+  imported as a real sequence but every clip showed **red "Media Offline"**. Cause:
+  `pathurl` wasn't URI-percent-encoded — a literal space in the path (a Windows username
+  with a space, a VOD filename with one, etc.) is invalid inside a `file://` URI, so
+  Premiere's resolver silently failed to link the file instead of erroring visibly.
+  Fixed with `urllib.parse.quote(path, safe="/:")` in `file_url()`. If media still shows
+  offline after this fix, that's the next thing to suspect — try Premiere's own
+  right-click → "Link Media" on an offline clip to see exactly what path it's looking
+  for and compare against the `<pathurl>` the export actually wrote.
+
   Only clip order and in/out points are carried over, as hard cuts — no speed ramps, no
   transitions, no effects. This isn't a scope choice like the ones above so much as a
   risk one: encoding a real retime or a cross-dissolve transition in XMEML needs exact

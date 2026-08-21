@@ -37,6 +37,7 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
+from urllib.parse import quote
 from xml.sax.saxutils import escape
 
 import edl
@@ -51,10 +52,16 @@ def frames(t: float) -> int:
 def file_url(path: str) -> str:
     # Windows paths (C:\...) need forward slashes; XMEML's convention is a
     # "file://localhost/" prefix (seen in real FCP7 exports), not bare "file://".
+    # The path segment must be a valid URI, not a raw filesystem path — a literal space
+    # (a Windows username with a space, a VOD filename with one, etc.) is invalid in a
+    # URI and can make Premiere's resolver silently fail to link the file, showing
+    # "Media Offline" instead of an error. quote(..., safe="/:") percent-encodes
+    # everything that needs it while leaving path separators and the drive-letter colon
+    # readable.
     normalized = path.replace("\\", "/")
     if not normalized.startswith("/"):
         normalized = f"/{normalized}"
-    return f"file://localhost{normalized}"
+    return f"file://localhost{quote(normalized, safe='/:')}"
 
 
 def rate_block(indent: str) -> str:
