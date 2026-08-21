@@ -9,7 +9,7 @@ import sys
 
 from faster_whisper import WhisperModel
 
-from common import video_dir
+from common import transcript_path
 
 
 MODEL_SIZE = os.environ.get("WHISPER_MODEL", "base.en")
@@ -63,7 +63,7 @@ def main() -> None:
                 print(f"PROGRESS {pct}", flush=True)
                 last_reported_pct = pct
 
-    out_path = video_dir(video_id) / "transcript.json"
+    out_path = transcript_path(video_id)
 
     out_path.write_text(
         json.dumps(result, indent=2),

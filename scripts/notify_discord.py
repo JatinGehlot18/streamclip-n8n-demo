@@ -12,7 +12,7 @@ import sys
 
 import requests
 
-from common import video_dir
+from common import auto_montage_dir
 
 WEBHOOK_URL = os.environ.get("DISCORD_WEBHOOK_URL")
 
@@ -23,14 +23,18 @@ def main() -> None:
         return
 
     video_id = sys.argv[1]
-    vdir = video_dir(video_id)
-    metadata = json.loads((vdir / "metadata.json").read_text())
+    mdir = auto_montage_dir(video_id)
+    # render_montage.py writes one <output_stem>_metadata.json per config it renders —
+    # "output" is always the reel's own stem (see select_and_write_copy.py's outputPath).
+    metadata = json.loads((mdir / "output_metadata.json").read_text())
+    shorts_dir = mdir / "shorts"
+    shorts_count = len(list(shorts_dir.glob("*.mp4"))) if shorts_dir.exists() else 0
 
     content = (
         f"**Highlight ready:** {metadata['title']}\n"
         f"{metadata['description']}\n\n"
-        f"Video: `{metadata['highlight_video']}`\n"
-        f"Shorts: {len(metadata['shorts'])} clip(s) in `{vdir / 'shorts'}`\n"
+        f"Video: `{metadata['outputPath']}`\n"
+        f"Shorts: {shorts_count} clip(s) in `{shorts_dir}`\n"
         f"Review the files locally, then upload manually when ready."
     )
 

@@ -28,7 +28,7 @@ Stream Watcher (n8n, cron every 5 min)
        -> transcribe.py              faster-whisper, local
        -> score_highlights.py        audio energy + OCR kill-feed scoring
        -> select_and_write_copy.py   local Ollama ranks segments, writes title/description
-       -> render_clips.py            ffmpeg cuts highlight reel + shorts + thumbnail
+       -> render_montage.py          ffmpeg cuts highlight reel + shorts + thumbnail
        -> notify_discord.py          Discord webhook, thumbnail attached
 ```
 
@@ -145,14 +145,16 @@ both bypass live-detection entirely and just need a VOD URL:
 ```
 Flags: `--skip-download` (reuse a file already in `data/raw/`), `--skip-notify` (skip the
 Discord post), `--only transcribe|score|select|render|notify` (rerun just one stage after
-fixing something — e.g. `--only render` after tweaking `selection.json` by hand).
+fixing something — e.g. `--only render` after hand-editing a Video editor project JSON
+under `data/Feature Storage/Video editor projects/` and rebuilding its Automontage
+Config with `scripts/build_automontage_config.py`).
 
 **B. Inside n8n (exercises the actual workflow you'll run in production):**
 The **Process Highlight** workflow has a second entry point, **Manual Test Trigger →
 Parse Test URL**, alongside the normal one from Stream Watcher. Open the **Parse Test
 URL** node, edit the `TEST_URL` constant at the top to the VOD you want to test, save,
 then click **Test workflow**. It runs through the exact same nodes — Download VOD →
-Transcribe → Score Highlights → Select & Write Copy → Render Clips → Notify Discord —
+Transcribe → Score Highlights → Select & Write Copy → Render Montage → Notify Discord —
 that Stream Watcher would trigger automatically.
 
 ## 6. Tuning highlight detection
@@ -168,18 +170,26 @@ block at the bottom of `.env.example`) if you want to tune without editing code.
 
 ## Folder layout
 
+Mirrors the reference app "Powder"'s on-disk model — see
+[CLAUDE.md](CLAUDE.md)'s "Powder's on-disk data model" for the full reasoning. Analysis
+output and the render job spec are separate small JSON files; only the render step
+touches video:
+
 ```
 data/
-  raw/{video_id}.mp4              downloaded VOD (kept — delete manually if disk fills up)
-  output/{video_id}/
-    transcript.json
-    candidates.json
-    selection.json
-    highlight.mp4                 the finished highlight reel
-    thumbnail.jpg
+  raw/{video_id}.mp4                        downloaded VOD (kept — delete manually if disk fills up)
+  transcripts/{video_id}.json
+  thumbnails/{video_id}/moment_00.jpg, ...   per-highlight-moment thumbnails
+  Feature Storage/
+    Extraction Projects/{video_id}.json      scoring output: rawResult + candidates
+    Video editor projects/{video_id}.json    the editable EDL (montageSections)
+    Automontage Configs/{export_id}.json     one per render (reel/short/manual export)
+  Auto Montages/{export_id}/
+    output.mp4                               the finished highlight reel (or a short)
+    output_thumbnail.jpg
+    output_metadata.json                     title, description, output paths
     shorts/short_00.mp4, ...
-    metadata.json                 title, description, output paths
-  state.json                      tracks live/offline state per platform, avoids reprocessing
+  state.json                                 tracks live/offline state per platform, avoids reprocessing
 ```
 
 `.venv/` and `data/` are gitignored — each machine builds its own venv and accumulates

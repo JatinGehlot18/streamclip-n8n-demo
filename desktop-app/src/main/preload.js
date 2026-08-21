@@ -9,6 +9,15 @@ contextBridge.exposeInMainWorld('api', {
   deleteJob: (jobId) => ipcRenderer.invoke('job:delete', jobId),
   runAutomontage: (jobId, wizard) => ipcRenderer.invoke('job:automontage', jobId, wizard),
   getHighlights: (jobId) => ipcRenderer.invoke('job:highlights', jobId),
+  getEditorProject: (jobId) => ipcRenderer.invoke('editor:get', jobId),
+  saveEditorProject: (project) => ipcRenderer.invoke('editor:save', project),
+  exportFromEditor: (projectId, exportSettings) => ipcRenderer.invoke('editor:export', projectId, exportSettings),
+  listAutoMontages: () => ipcRenderer.invoke('automontage:list'),
+  onMontageProgress: (callback) => {
+    const listener = (_event, record) => callback(record);
+    ipcRenderer.on('montage:progress', listener);
+    return () => ipcRenderer.removeListener('montage:progress', listener);
+  },
   windowMinimize: () => ipcRenderer.invoke('window:minimize'),
   windowMaximizeToggle: () => ipcRenderer.invoke('window:maximizeToggle'),
   windowClose: () => ipcRenderer.invoke('window:close'),

@@ -81,10 +81,10 @@
     },
     {
       "parameters": {
-        "command": "={{$env.STREAMCLIP_PYTHON}} {{$env.STREAMCLIP_DIR}}/scripts/render_clips.py \"{{$('Job Input').item.json.video_id}}\" \"{{$env.STREAMCLIP_DIR}}/data/raw/{{$('Job Input').item.json.video_id}}.mp4\""
+        "command": "={{$env.STREAMCLIP_PYTHON}} {{$env.STREAMCLIP_DIR}}/scripts/render_montage.py \"{{$env.STREAMCLIP_DIR}}/data/Feature Storage/Automontage Configs/\"{{$('Job Input').item.json.video_id}}_*.json"
       },
       "id": "48487fa1-2278-4486-9e2c-d88f483b08f9",
-      "name": "Render Clips",
+      "name": "Render Montage",
       "type": "n8n-nodes-base.executeCommand",
       "typeVersion": 1,
       "position": [1540, 110]
@@ -123,9 +123,9 @@
       "main": [[{ "node": "Select & Write Copy", "type": "main", "index": 0 }]]
     },
     "Select & Write Copy": {
-      "main": [[{ "node": "Render Clips", "type": "main", "index": 0 }]]
+      "main": [[{ "node": "Render Montage", "type": "main", "index": 0 }]]
     },
-    "Render Clips": {
+    "Render Montage": {
       "main": [[{ "node": "Notify Discord", "type": "main", "index": 0 }]]
     }
   },

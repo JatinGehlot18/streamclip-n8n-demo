@@ -5,17 +5,19 @@ Scores the VOD using two local, free signals:
   - audio RMS energy (streamer excitement/reaction, independent of chat)
   - OCR keyword hits in a configurable screen region (kill-feed / victory banners)
 
-Writes two files:
-  - events.json: raw, individually-timestamped detections ({audioEvents, videoEvents}),
+Writes one Extraction Project file (Feature Storage/Extraction Projects/<video_id>.json):
+  - rawResult: raw, individually-timestamped detections ({audioEvents, videoEvents}),
     each {eventName, score, startTimeMs, suggestedStartContextMs, suggestedEndContextMs}
-  - candidates.json: merged top-scoring windows padded into clip-length moments, each
+  - candidates: merged top-scoring windows padded into clip-length moments, each
     carrying a hypeScore and the events[] that fall inside it
+(transcript.json stays a separate file — see common.py's TRANSCRIPTS_DIR comment.)
 
 No emotion/laughter detection here — that needs a trained audio classifier we don't have.
 The audio signal stays honestly labeled `loudness-peak`, from RMS peak-picking only.
 """
 from __future__ import annotations
 
+import datetime
 import json
 import os
 import subprocess
@@ -28,7 +30,7 @@ import librosa
 import pytesseract
 from PIL import Image
 
-from common import video_dir
+from common import extraction_project_path, thumbnails_dir
 
 WINDOW_SEC = float(os.environ.get("SCORE_WINDOW_SEC", 15))
 OCR_INTERVAL_SEC = float(os.environ.get("OCR_INTERVAL_SEC", 10))
@@ -221,10 +223,6 @@ def main() -> None:
         a_scores, audio_events = audio_scores_and_events(media_path, duration, n_windows, tmp_dir)
         o_scores, video_events = ocr_scores_and_events(media_path, duration, n_windows, tmp_dir)
 
-    vdir = video_dir(video_id)
-    events_path = vdir / "events.json"
-    events_path.write_text(json.dumps({"audioEvents": audio_events, "videoEvents": video_events}, indent=2))
-
     all_events = sorted(audio_events + video_events, key=lambda e: e["startTimeMs"])
 
     composite = AUDIO_WEIGHT * a_scores + OCR_WEIGHT * o_scores
@@ -243,18 +241,25 @@ def main() -> None:
 
     # A small frame grab per moment — the Highlights view shows these instead of a
     # placeholder box, matching the reference UI's thumbnailed moment cards.
-    thumbnails_dir = vdir / "thumbnails"
-    thumbnails_dir.mkdir(exist_ok=True)
+    thumbs_dir = thumbnails_dir(video_id)
     for i, c in enumerate(candidates):
-        thumb_path = thumbnails_dir / f"moment_{i:02d}.jpg"
+        thumb_path = thumbs_dir / f"moment_{i:02d}.jpg"
         if grab_thumbnail(media_path, c["start"], thumb_path):
             c["thumbnail"] = str(thumb_path)
 
-    candidates_path = vdir / "candidates.json"
-    candidates_path.write_text(json.dumps(candidates, indent=2))
+    project_path = extraction_project_path(video_id)
+    project = {
+        "id": video_id,
+        "videoPath": str(media_path),
+        "durationSec": duration,
+        "status": "ANALYZED",
+        "createdAt": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "rawResult": {"audioEvents": audio_events, "videoEvents": video_events},
+        "candidates": candidates,
+    }
+    project_path.write_text(json.dumps(project, indent=2))
     print(json.dumps({
-        "candidates_path": str(candidates_path),
-        "events_path": str(events_path),
+        "extraction_project_path": str(project_path),
         "count": len(candidates),
     }))
 

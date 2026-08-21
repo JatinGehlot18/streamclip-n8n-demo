@@ -31,6 +31,13 @@ been run there.
   be already running on `localhost:11434`; the app doesn't manage it.
 - **Phase 5 (packaging — electron-builder installer)** — not started. App only runs via
   `npm start` from a checkout, no distributable installer yet.
+- **Phase 6 (Powder-parity data model, editor, and render engine)** — done, 2026-08-21.
+  Full switch to Powder's on-disk file layout (`Feature Storage/`, `Auto Montages/`),
+  a manual Editor view (reverses the old "No manual timeline editor" decision — see
+  Key decisions), and a single-pass `render_montage.py` with speed-ramping, transitions,
+  a 5-effect visual-effects catalog, and per-game crop templates. See "Powder's on-disk
+  data model" below for the full design and what's still simplified vs. Powder's actual
+  engine (secondary HUD-overlay compositing, the other 6 Powder effect names, etc).
 
 ## Architecture
 
@@ -38,16 +45,23 @@ been run there.
 scripts/                  Python pipeline (shared by both the CLI path and desktop-app)
   run_pipeline.py          orchestrator: download -> [transcribe ∥ score] -> select -> render -> notify
   transcribe.py            faster-whisper; WHISPER_DEVICE=auto tries CUDA, falls back to CPU
-  score_highlights.py      audio RMS peak-picking + OCR keyword hits -> events.json + candidates.json
-  select_and_write_copy.py Ollama picks highlight_segments/shorts + writes title/description
-  render_clips.py          ffmpeg cuts clips; RENDER_ENCODER=auto tries NVENC, falls back to libx264
-  common.py                shared paths/state, reads DATA_DIR env var
+  score_highlights.py      audio RMS peak-picking + OCR keyword hits -> Extraction Project JSON
+  select_and_write_copy.py Ollama picks segments -> edl.py builds the Video editor project +
+                            Automontage Config(s) for the fully-automated flow
+  edl.py                   shared: montageSections heuristics, EDL -> Automontage Config flattening
+  effects_filters.py       effect name -> ffmpeg filter fragment (5-effect catalog, see below)
+  build_automontage_config.py  CLI wrapping edl.py for the manual Editor's ad-hoc export
+  render_montage.py        single ffmpeg -filter_complex pass per Automontage Config;
+                            RENDER_ENCODER=auto tries NVENC, falls back to libx264
+  common.py                shared paths/state, reads DATA_DIR env var (see data layout below)
 
 desktop-app/
   src/main/
     index.js               BrowserWindow (frame:false, custom titlebar), all ipcMain handlers
-    jobRunner.js            spawns run_pipeline.py, parses stdout into job state, drives progress
+    jobRunner.js            spawns run_pipeline.py / render_montage.py, parses stdout, drives progress
     jobStore.js             JSON-file job history (userData/job-history.json)
+    montageExportStore.js   JSON-file history for ad-hoc Editor exports (userData/montage-exports.json)
+    dataPaths.js            JS-side mirror of common.py's path helpers — keep both in sync by hand
     settingsStore.js        JSON-file settings (userData/config.json), replaces .env
     resourcePaths.js        resolves bundled Python/ffmpeg/yt-dlp/Tesseract paths
     setup.js                downloads/installs the bundled resources, checks readiness
@@ -59,6 +73,29 @@ desktop-app/
 No database anywhere — job history, settings, and per-video pipeline outputs are all
 flat JSON files. Keep it that way at this scale.
 
+**On-disk data layout** (under `DATA_DIR`, i.e. `userData/data` in the app) — mirrors
+Powder's on-disk model, see that section below for the full reasoning:
+
+```
+raw/                                        downloaded source VODs (unchanged)
+transcripts/<video_id>.json                 kept separate from the Extraction Project —
+                                             Transcribe and Score run concurrently against
+                                             two different files on purpose, see edl.py's
+                                             sibling note in common.py
+thumbnails/<video_id>/moment_NN.jpg         per-candidate Highlights thumbnails
+Feature Storage/
+  Extraction Projects/<video_id>.json       score_highlights.py's output — rawResult + candidates
+  Video editor projects/<project_id>.json   the EDL — project_id == video_id (1:1, deliberately
+                                             simpler than Powder's many-projects-per-video)
+  Automontage Configs/<export_id>.json      one per render; auto flow uses
+                                             `<video_id>_reel` / `<video_id>_short_NN`,
+                                             manual Editor exports use `<video_id>_<random>`
+Auto Montages/<export_id>/
+  output.mp4 (+ shorts/short_NN.mp4)        render_montage.py's output
+  output_metadata.json                      title/description/output path — notify_discord.py reads this
+  output_thumbnail.jpg
+```
+
 ## Key decisions (and why)
 
 - **No n8n in the app.** The desktop app runs `run_pipeline.py` directly and shows
@@ -66,13 +103,25 @@ flat JSON files. Keep it that way at this scale.
   self-hosted path, just unused by the app.
 - **Windows-only, self-installing.** CUDA wheels are bundled by default (not lazy) since
   this targets one known machine — no hardware matrix to hedge against.
-- **No manual timeline editor.** Scoped out deliberately — a real NLE UI is a
-  multi-session undertaking on its own. The app only does the automated flow: Import →
-  Analyze → review Highlights → Automontage wizard → Export.
+- **Manual timeline editor — reversed 2026-08-21.** Originally scoped out deliberately as
+  a multi-session undertaking on its own; reversed once Powder's actual `Video editor
+  projects` file was inspected directly (user request, with the real data model in hand
+  instead of guessing at one). The app now has both flows: the automated Import → Analyze
+  → review Highlights → Automontage wizard → Export path (unchanged), and a manual
+  Editor (sidebar, or "Open in Editor" from Highlights) that opens the same
+  auto-generated EDL for hand-editing — trim/reorder/speed/transition/effects per
+  section — before an explicit Export. There is still no "add a new section from an
+  arbitrary timeline scrub" — only the auto-selected sections are editable, not created
+  from scratch; see "Powder's on-disk data model" below for what else is deliberately
+  simplified vs. Powder's real editor.
 - **No fake detection capabilities.** The audio signal is honestly labeled
   `loudness-peak` (RMS peak-picking) — no "laughter"/"screaming" detection, since that
   needs a trained audio-emotion classifier this project doesn't have. Don't add UI that
-  implies detection capabilities the pipeline doesn't actually have.
+  implies detection capabilities the pipeline doesn't actually have. This now also covers
+  vertical-format `croppings`: they come from a **per-game config lookup**
+  (`config/games.json`'s `cropTemplate`, same fractional-box convention as the existing
+  OCR `region` field), never from detecting anything in the frame — same pattern as the
+  loudness-peak/OCR-keyword honesty line, just extended to reframing.
 - **Transcribe and Score run concurrently**, not sequentially — Score doesn't depend on
   Transcribe's output (only needs `media_path`), so one runs on GPU (Whisper) and one on
   CPU (librosa + Tesseract) at the same time. This is real "balance CPU and GPU" per an
@@ -87,6 +136,99 @@ flat JSON files. Keep it that way at this scale.
   descriptions here are the durable record of what was extracted from them. If asked to
   match the reference UI more closely again, there's no source material left to
   re-inspect; work from this doc and the current implementation instead.
+
+## Powder's on-disk data model (analyzed from sample files, 2026-08-21)
+
+Unlike the UI screenshots referenced above (lost — see that bullet), a user-provided
+sample of Powder's actual on-disk JSON was available this session and inspected
+directly. The files lived under a local `Feature Storage/` folder on the analyzing
+machine (`Desktop/powder-desktop/Feature Storage/...`), **not saved into this repo** —
+this section is the durable record; the raw files may be gone in a future session, but
+more may still be provided by the user (they said they have more to analyze).
+
+Three related file types, forming a pipeline:
+
+1. **`Extraction Projects/<uuid>.json`** — one per imported/analyzed video. Holds
+   `rawResult` (`audioEvents`, `videoEvents`, `loudnessData`, `transcript` — all just
+   detected-event lists with `startTimeMs`/`score`/`eventName`, e.g.
+   `loudness-peak`/`kill`/`defeat`/`victory`), plus `keywordsAndFilter` (which event
+   types are enabled + `nbrOfMoments` target). **No video cutting happens here** — this
+   is the direct analogue of our `events.json`/`candidates.json`, confirming Analyze-time
+   behavior already matches (see "Confirms our architecture" below). Also carries an
+   `autoMontageDescriptionRecord` — a record of past exports, same shape as file type 3.
+2. **`Video editor projects/<uuid>.json`** — the user-editable EDL: a flat list of
+   `montageSections`, each `{ videoAsset, assetStartTimeSec, assetEndTimeSec,
+   playbackSpeed, transition: {type, durationInSec}, captions: [], verticalTemplate: [] }`.
+   Pure interval data referencing the original source file — `captions` and
+   `verticalTemplate` exist as placeholders even when empty, implying auto-captioning and
+   auto-reframe are separate passes that fill in this same structure rather than
+   generating new files. `playbackSpeed` varies per section (0.5×/1×/2×/2.5×) — even the
+   pacing/speed-ramping is precomputed as data on the EDL, not applied at cut time.
+   `state` also carries: `videoAssetsById` (maps the short `videoAsset` id to
+   `{path, durationSec, width, height, events: [...]}` — the source's analysis events are
+   denormalized/copied in here, so the editor project is self-contained and doesn't need
+   to re-read the Extraction Project file once created); `effects` as an array-of-arrays
+   parallel to `montageSections` (each section's effects use `assetStartTimeSec`/
+   `assetEndTimeSec` local to that section, unlike the flattened, montage-timeline-relative
+   `visualEffects` list seen in the exported Automontage Config — export time re-positions
+   per-section effects onto the single output timeline); and `creationSource:
+   "auto-montage-edit-button"` on this sample — confirming this editor project was seeded
+   by clicking "Edit" on an already auto-generated montage, not built by hand from an
+   empty timeline.
+3. **`Automontage Configs/PowderAutoMontage<timestamp>.json`** — the actual render job
+   spec, one file written per export. Shape:
+   `{ clips: [{ audioGain, inputTimeRange: {beginInSec, endInSec}, montageTimeRange:
+   {beginInSec, endInSec}, path, playbackSpeed, croppings? }], transitions[], musics[],
+   musicAttenuation, visualEffects: [{ beginInSec, durationInSec, effectName }], format,
+   output_resolution, output_framerate, outputPath, videos }`. `clips[].path` always
+   points at the **original** source file (never a pre-cut intermediate) — every clip is
+   an in/out pair into the one raw video, even when there are 100+ clips in one montage.
+   `visualEffects` names seen: `hold_zoom_and_release`, `grayscale`, `screen_distortion`,
+   `shake`, `bokeh_blur`, `saturation`, `shake_color_distortion`, `elastic_zoom`, `flash`,
+   `lens_distortion`, `screen_distortion_crop`. `croppings` (when present, vertical
+   formats only) is a *set of named regions per clip* — `Main View` (marked `cover:true`,
+   the primary reframe-to-vertical crop) plus overlay regions like `Health`/`Weapon`/`Map`
+   each with their own `in`→`out` fractional bounding box — i.e. HUD elements get
+   individually detected and repositioned as PiP overlays in the vertical crop, not just
+   a single centered reframe.
+
+**Confirms our architecture:** analysis never touches ffmpeg for cutting (matches our
+`score_highlights.py` — thumbnails are single frame-grabs via `grab_thumbnail`, not clip
+renders), and actual rendering happens exactly once, at explicit export time, driven
+entirely by one interval-based job description (matches our Automontage wizard's Export
+step invoking `select` → `render`, not something that runs during Analyze).
+
+**Implemented, 2026-08-21** (Phase 6 — see Status): our own three-file split
+(`edl.py`/`render_montage.py`, file layout in Architecture above) now mirrors this
+end to end — `render_clips.py`'s N-separate-ffmpeg-encodes approach is gone, replaced by
+one `-filter_complex` pass per Automontage Config (trim + speed-ramp `atempo`/`setpts` +
+crop + effects + `xfade`/`acrossfade` transitions + `concat`, all in one ffmpeg
+invocation). Verified by actually rendering synthetic ffmpeg test clips through the new
+code (not just reading it) — see "Non-obvious bugs" below for four real filter-graph
+bugs that only surfaced that way.
+
+**Deliberately simplified vs. Powder's real engine** (not a gap to silently close later
+— these are considered scope boundaries, revisit only on explicit ask):
+- **Effect catalog is 5 names, not 11** (`edl.EFFECT_CATALOG`: `grayscale`, `saturation`,
+  `shake`, `flash`, `zoom_in`). Powder's other six (`hold_zoom_and_release`,
+  `screen_distortion`, `bokeh_blur`, `shake_color_distortion`, `elastic_zoom`,
+  `lens_distortion`, `screen_distortion_crop`) don't have a clean ffmpeg equivalent worth
+  faking — `effects_filters.py`'s docstring has the reasoning.
+- **`xfade` has no "zoom_blur" preset** — `render_montage.py`'s `XFADE_MAP` approximates
+  it with ffmpeg's `fade`. Labeled as an approximation in code, not a claim of matching
+  Powder's actual transition rendering.
+- **Only the primary ("cover") crop region is composited** — secondary HUD-overlay
+  regions (Health/Weapon/Map style) are carried in the Automontage Config schema
+  (`clips[].croppings`, a full list) for forward compatibility, but `render_montage.py`'s
+  `crop_filter()` only ever reads the first/`cover` entry. Multi-region `overlay`
+  compositing was scoped out of this pass — see Roadmap.
+- **`config/games.json` only has a `"default"` `cropTemplate`** (a centered 9:16 crop,
+  numerically equivalent to the old hardcoded fallback — non-regressive). No curated
+  per-game HUD layout exists yet, and nothing in the UI lets a job pick a `gameId` —
+  `select_and_write_copy.py` reads it from a `GAME_ID` env var that's never set by
+  `jobRunner.js` today, so every job effectively uses `"default"`. The mechanism is real;
+  wiring a game picker into the UI is not done.
+- **No "add a new section from scratch"** in the Editor — see Key decisions above.
 
 ## Non-obvious bugs already found and fixed (don't reintroduce these)
 
@@ -121,6 +263,32 @@ flat JSON files. Keep it that way at this scale.
   component** that doesn't explicitly set its own `flex-direction`. Found via the
   screenshot harness (see below) on `.events-filter-row`. If a new `<label>`-based
   component ends up stacking vertically when it shouldn't, check for this first.
+- **`render_montage.py`'s filter graph — four real ffmpeg bugs, all found by actually
+  running ffmpeg against a synthetic test clip, none of them visible from reading the
+  code:**
+  - `xfade`/`acrossfade` require both inputs to share a timebase. A stream coming out of
+    `concat` carries a different one (`AV_TIME_BASE`, `1/1000000`) than a freshly
+    `trim`med clip (even after adding `fps=`) — fixed with an explicit `settb=AVTB`
+    (video) / `asettb=AVTB` (audio) on both sides right before every `xfade`/
+    `acrossfade`. See `FilterGraphBuilder._settb()`.
+  - `concat` refuses to join clips whose SAR (sample aspect ratio) doesn't match. A clip
+    whose chain includes an odd-pixel crop+scale (e.g. the `shake` effect's
+    `crop=iw-10:ih-10`) can come out with a non-square SAR. Fixed with `setsar=1` as the
+    last video filter on every clip, unconditionally.
+  - `crop` has **no `eval` option** (unlike `scale`) — its `w`/`h` are only evaluated
+    once at init, so a naive time-varying crop size (for an animated zoom) silently never
+    animates, or errors ("Option not found") if you try `crop=...:eval=frame` anyway.
+    `effects_filters.py`'s `_zoom_in` works around this: `scale` (which *does* support
+    `eval=frame`) grows the frame over time, then `crop` back down to a **fixed constant**
+    `output_w`/`output_h` — only `x`/`y` need to move to stay centered, and those *are*
+    re-evaluated every frame by default.
+  - An effect that changes a clip's frame size (the `shake` crop above) breaks any
+    **later** effect in the same clip's chain that assumes a fixed frame size (`zoom_in`
+    crops back down to a literal `output_w`/`output_h` — wrong if an earlier filter
+    already shrank the frame). Fixed by making `shake` restore the exact original size
+    itself (`scale=iw+10:ih+10` right after its crop) instead of leaving it to whatever
+    comes next. If a new effect is added to `effects_filters.py`, keep this invariant:
+    every effect's output frame size must equal its input frame size.
 
 ## How to verify UI changes (no real display needed)
 
@@ -140,14 +308,37 @@ Write a throwaway script (see past session for the pattern) that:
 This caught a real layout bug (the checkbox flex-direction one above) that static code
 review missed. Prefer this over guessing when a UI change is claimed to be verified.
 
+## How to verify render_montage.py / ffmpeg filter-graph changes
+
+`ffmpeg` isn't preinstalled on this Mac but **is installable via `brew install ffmpeg`**
+(discovered/done this session) — since filter-graph correctness (as opposed to
+NVENC/CUDA-specific behavior) isn't Windows-specific, this is real, not just structural,
+verification. The pattern that found all four bugs listed under "Non-obvious bugs":
+1. Generate a synthetic test clip: `ffmpeg -f lavfi -i "testsrc2=size=1280x720:rate=30:
+   duration=60" -f lavfi -i "sine=frequency=440:duration=60" -c:v libx264 -pix_fmt
+   yuv420p -c:a aac -shortest test.mp4`.
+2. Build a real Automontage Config against it via `edl.py`'s functions directly (not
+   through Ollama/select_and_write_copy.py's LLM call — mock or skip that part), exercising
+   whatever combination of speed/transitions/effects/croppings the change touches.
+3. Run `render_montage.py <config.json>` for real and check the exit code, not just that
+   the filter string "looks right" — several of these bugs only manifest as an ffmpeg
+   runtime error (wrong filter option, mismatched stream parameters), never a Python
+   exception, so reading the code or even printing the constructed filter string will not
+   catch them.
+
 ## Verification still outstanding (needs the Windows machine)
 
 - Full Import → Analyze → Highlights → Automontage → Export run producing real output.
 - Concurrent Transcribe(GPU)/Score(CPU) actually overlapping in `nvidia-smi`/Task
   Manager, not just correctly parsed if it did.
-- NVENC detection/encoding actually working (vs. falling back to CPU silently).
+- NVENC detection/encoding actually working (vs. falling back to CPU silently) —
+  including through the new `render_montage.py` filter-graph path specifically, not just
+  the old per-segment one.
 - Tesseract silent-install UAC flow, bundled-resource download/setup flow end to end.
 - Real video thumbnails/preview rendering from actual downloaded media.
+- The manual Editor and Auto Montages views against a real analyzed job (verified this
+  session with the offscreen screenshot harness + fake IPC data only — layout is
+  confirmed, not real end-to-end behavior against a real video).
 
 ## Dev commands
 
@@ -167,3 +358,12 @@ Tesseract (one UAC prompt on Windows).
   process, first-run wizard step to `POST /api/pull` a default model with progress.
 - **Phase 5** — electron-builder NSIS installer, app icon/versioning. Code signing is a
   deliberate non-goal unless this is ever distributed beyond the current machine/user.
+- **Secondary HUD-overlay crop compositing** — `render_montage.py` only renders the
+  primary/`cover` crop region; rendering the rest of a `croppings` list as `overlay`-
+  composited PiP elements (Health/Weapon/Map style) is designed for in the schema but not
+  implemented. See "Powder's on-disk data model" above.
+- **Per-game crop templates + a `gameId` picker in the UI** — `config/games.json`'s
+  `cropTemplate` mechanism only has a `"default"` entry; no UI lets a user pick/set a
+  game, so `GAME_ID` is never set and everything uses `"default"`.
+- **Manual Editor: no way to add a section from scratch** — only reorder/trim/retime/
+  delete/add-effects on the sections the automated `select` stage already produced.

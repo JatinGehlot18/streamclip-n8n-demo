@@ -28,7 +28,7 @@ import sys
 import threading
 from pathlib import Path
 
-from common import BASE_DIR, RAW_DIR, extract_video_id, video_dir
+from common import AUTOMONTAGE_CONFIGS_DIR, BASE_DIR, RAW_DIR, auto_montage_dir, extract_video_id
 
 PYTHON = sys.executable
 SCRIPTS_DIR = Path(__file__).resolve().parent
@@ -93,7 +93,7 @@ def main() -> None:
 
     video_id, platform = extract_video_id(args.video_url)
     media_path = RAW_DIR / f"{video_id}.mp4"
-    video_dir(video_id)  # create data/output/<id>/ up front so "open output folder" works immediately
+    auto_montage_dir(video_id)  # create Auto Montages/<id>/ up front so "open output folder" works immediately
     print(f"video_id={video_id} platform={platform} media_path={media_path}")
 
     if args.only:
@@ -136,7 +136,11 @@ def main() -> None:
         run([PYTHON, str(SCRIPTS_DIR / "select_and_write_copy.py"), video_id], "Select & Write Copy")
 
     if "render" in stages_to_run:
-        run([PYTHON, str(SCRIPTS_DIR / "render_clips.py"), video_id, str(media_path)], "Render Clips")
+        configs = sorted(AUTOMONTAGE_CONFIGS_DIR.glob(f"{video_id}_*.json"))
+        if not configs:
+            print(f"error: no Automontage Configs found for {video_id} — did the select stage run?", file=sys.stderr)
+            sys.exit(1)
+        run([PYTHON, str(SCRIPTS_DIR / "render_montage.py"), *[str(c) for c in configs]], "Render Montage")
 
     if "notify" in stages_to_run and not args.skip_notify:
         run([PYTHON, str(SCRIPTS_DIR / "notify_discord.py"), video_id], "Notify Discord")

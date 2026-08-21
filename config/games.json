@@ -34,6 +34,13 @@
       "CLUTCH": "clutch",
       "MVP": "mvp",
       "GG": "gameEnd"
-    }
+    },
+    "cropTemplate": [
+      {
+        "name": "Main View",
+        "cover": true,
+        "in": [0.341796875, 0.0, 0.31640625, 1.0]
+      }
+    ]
   }
 }

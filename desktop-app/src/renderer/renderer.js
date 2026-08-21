@@ -17,6 +17,11 @@ const AUDIO_EVENT_NAMES = new Set(['loudness-peak']);
 
 const WIZARD_STEPS = ['orientation', 'length', 'ordering', 'export'];
 
+// Must match scripts/edl.py's EFFECT_CATALOG — the only effect names render_montage.py's
+// effects_filters.py actually knows how to render (see that module's docstring for why
+// Powder's full 11-effect list isn't all here).
+const EFFECT_CATALOG = ['grayscale', 'saturation', 'shake', 'flash', 'zoom_in'];
+
 // `key` matches checkResourcesReady()'s field names; `progressKey` matches the
 // `component` string setup.js sends over setup:progress — they differ for yt-dlp.
 const SETUP_COMPONENTS = [
@@ -340,8 +345,9 @@ function renderHighlightsList() {
 }
 
 function updateAutomontageButtonState(job) {
-  const btn = document.getElementById('open-automontage-btn');
-  btn.disabled = !(job && (job.status === 'analyzed' || job.status === 'done'));
+  const ready = !!(job && (job.status === 'analyzed' || job.status === 'done'));
+  document.getElementById('open-automontage-btn').disabled = !ready;
+  document.getElementById('open-editor-btn').disabled = !ready;
 }
 
 async function openHighlights(jobId) {
@@ -560,13 +566,214 @@ async function saveSettingsForm(event) {
   setTimeout(() => { savedMsg.textContent = ''; }, 2000);
 }
 
-// --- View switching (sidebar-driven; Highlights is reached from a job row, not the nav) ---
+// --- Editor (manual EDL editing — see CLAUDE.md's "reverses No manual timeline editor") ---
+
+let editorProject = null;
+let editorJobId = null;
+
+function renderEditorList() {
+  const list = document.getElementById('editor-project-list');
+  list.innerHTML = '';
+  const candidates = jobs.filter((j) => j.status === 'analyzed' || j.status === 'done');
+  if (candidates.length === 0) {
+    list.appendChild(el('div', { class: 'job-title' }, 'No analyzed sources yet — Process a VOD first.'));
+    return;
+  }
+  candidates.forEach((job) => {
+    list.appendChild(el('div', { class: 'job-row' }, [
+      el('div', { class: 'job-main' }, [
+        el('span', { class: 'job-title' }, job.videoId ? `${job.platform || ''} · ${job.videoId}` : job.url),
+        el('button', { onclick: () => openEditor(job.id) }, 'Open'),
+      ]),
+    ]));
+  });
+}
+
+function totalEditorDuration() {
+  return (editorProject.state.montageSections || [])
+    .reduce((sum, s) => sum + (s.assetEndTimeSec - s.assetStartTimeSec) / (s.playbackSpeed || 1), 0);
+}
+
+function updateEditorDurationLabel() {
+  document.getElementById('editor-total-duration').textContent = `Total: ${formatTimestamp(totalEditorDuration())}`;
+}
+
+function renderEffectChips(section, idx) {
+  const wrap = el('div', { class: 'editor-effect-chips' });
+  (section.effects || []).forEach((effect, effectIdx) => {
+    wrap.appendChild(el('span', { class: 'event-chip video' }, [
+      effect.effectName,
+      el('button', {
+        class: 'chip-remove',
+        onclick: () => { section.effects.splice(effectIdx, 1); renderEditorSections(); },
+      }, '×'),
+    ]));
+  });
+  const addSelect = el('select', {
+    class: 'editor-effect-add',
+    onchange: (e) => {
+      if (!e.target.value) return;
+      section.effects = section.effects || [];
+      section.effects.push({ effectName: e.target.value, assetStartTimeSec: 0, durationInSec: 0.6 });
+      e.target.value = '';
+      renderEditorSections();
+    },
+  }, [
+    el('option', { value: '' }, '+ effect'),
+    ...EFFECT_CATALOG.map((name) => el('option', { value: name }, name)),
+  ]);
+  wrap.appendChild(addSelect);
+  return wrap;
+}
+
+function renderEditorSections() {
+  const container = document.getElementById('editor-sections');
+  container.innerHTML = '';
+  const sections = editorProject.state.montageSections;
+
+  sections.forEach((section, idx) => {
+    const card = el('div', { class: 'editor-section-card', draggable: 'true' }, [
+      el('span', { class: 'drag-handle' }, '⋮⋮'),
+      el('div', { class: 'editor-section-fields' }, [
+        el('label', {}, ['Start', el('input', {
+          type: 'number', step: '0.1', value: section.assetStartTimeSec,
+          onchange: (e) => { section.assetStartTimeSec = Number(e.target.value); updateEditorDurationLabel(); },
+        })]),
+        el('label', {}, ['End', el('input', {
+          type: 'number', step: '0.1', value: section.assetEndTimeSec,
+          onchange: (e) => { section.assetEndTimeSec = Number(e.target.value); updateEditorDurationLabel(); },
+        })]),
+        el('label', {}, ['Speed', el('select', {
+          onchange: (e) => { section.playbackSpeed = Number(e.target.value); updateEditorDurationLabel(); },
+        }, [0.5, 1, 2, 2.5].map((v) => {
+          // `selected` is only ever added when true — never pass null/undefined into
+          // el()'s generic setAttribute path (it stringifies to "undefined"/"null",
+          // which is still a truthy attribute; see CLAUDE.md's checkbox bug note).
+          const attrs = { value: v };
+          if (v === section.playbackSpeed) attrs.selected = 'selected';
+          return el('option', attrs, `${v}x`);
+        }))]),
+        el('label', {}, ['Transition', el('select', {
+          onchange: (e) => { section.transition = { type: e.target.value, durationInSec: e.target.value ? 0.5 : 0 }; },
+        }, ['', 'zoom_blur'].map((v) => {
+          const attrs = { value: v };
+          if (v === (section.transition && section.transition.type)) attrs.selected = 'selected';
+          return el('option', attrs, v || 'none');
+        }))]),
+      ]),
+      renderEffectChips(section, idx),
+      el('button', { class: 'sec-delete', onclick: () => { sections.splice(idx, 1); renderEditorSections(); } }, 'Delete'),
+    ]);
+
+    card.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/plain', String(idx)); });
+    card.addEventListener('dragover', (e) => e.preventDefault());
+    card.addEventListener('drop', (e) => {
+      e.preventDefault();
+      const from = Number(e.dataTransfer.getData('text/plain'));
+      if (from === idx) return;
+      const [moved] = sections.splice(from, 1);
+      sections.splice(idx, 0, moved);
+      renderEditorSections();
+    });
+
+    container.appendChild(card);
+  });
+
+  updateEditorDurationLabel();
+}
+
+async function openEditor(jobId) {
+  const project = await window.api.getEditorProject(jobId);
+  if (!project) {
+    alert('No editor project yet for this source — Analyze has to finish first.');
+    return;
+  }
+  editorJobId = jobId;
+  editorProject = project;
+  document.getElementById('editor-title').textContent = project.name || project.videoId;
+  document.getElementById('editor-format').value = project.state.format || 'horizontal';
+  const video = document.getElementById('editor-video');
+  const mediaUrl = toFileUrl(project.state.videoAssetPath);
+  if (mediaUrl) video.src = mediaUrl;
+  renderEditorSections();
+  switchView('editor');
+}
+
+async function saveEditorProject() {
+  if (!editorProject) return;
+  editorProject = await window.api.saveEditorProject(editorProject);
+  const btn = document.getElementById('editor-save-btn');
+  const original = btn.textContent;
+  btn.textContent = 'Saved';
+  setTimeout(() => { btn.textContent = original; }, 1200);
+}
+
+let pendingExportId = null;
+
+function openEditorExportModal() {
+  document.getElementById('editor-export-orientation').value = editorProject.state.format || 'horizontal';
+  document.getElementById('editor-export-progress').textContent = '';
+  document.getElementById('editor-export-modal').hidden = false;
+}
+
+function closeEditorExportModal() {
+  document.getElementById('editor-export-modal').hidden = true;
+}
+
+async function confirmEditorExport() {
+  await saveEditorProject();
+  const orientation = document.getElementById('editor-export-orientation').value;
+  const record = await window.api.exportFromEditor(editorProject.projectId, { orientation });
+  pendingExportId = record.id;
+  document.getElementById('editor-export-progress').textContent = 'Exporting… 0%';
+}
+
+function handleMontageProgress(record) {
+  if (record.id !== pendingExportId) return;
+  const progressEl = document.getElementById('editor-export-progress');
+  if (record.status === 'running') progressEl.textContent = `Exporting… ${record.pct || 0}%`;
+  else if (record.status === 'done') {
+    progressEl.textContent = 'Done.';
+    pendingExportId = null;
+  } else if (record.status === 'error') {
+    progressEl.textContent = `Failed: ${record.error || 'unknown error'}`;
+    pendingExportId = null;
+  }
+}
+
+// --- Auto Montages (read-only list of past Automontage Config exports) ---
+
+async function loadAutoMontages() {
+  const list = await window.api.listAutoMontages();
+  const container = document.getElementById('auto-montages-list');
+  container.innerHTML = '';
+  if (list.length === 0) {
+    container.appendChild(el('div', { class: 'job-title' }, 'No exports yet.'));
+    return;
+  }
+  list.forEach((m) => {
+    container.appendChild(el('div', { class: 'job-row' }, [
+      el('div', { class: 'job-main' }, [
+        el('span', { class: 'job-title' }, m.title || m.exportId),
+        el('span', { class: 'badge done' }, m.format),
+      ]),
+      el('div', { class: 'job-actions' }, [
+        el('button', { onclick: () => window.api.openPath(m.outputPath) }, 'Open file'),
+      ]),
+    ]));
+  });
+}
+
+// --- View switching (sidebar-driven; Highlights/Editor detail are reached from a row) ---
 
 function switchView(view) {
   document.querySelectorAll('.view').forEach((panel) => panel.classList.remove('active'));
   document.getElementById(`view-${view}`).classList.add('active');
   document.querySelectorAll('.sidebar-item[id^="nav-"]').forEach((btn) => btn.classList.remove('active'));
-  const navId = { home: 'nav-sources', setup: 'nav-setup', settings: 'nav-settings' }[view];
+  const navId = {
+    home: 'nav-sources', setup: 'nav-setup', settings: 'nav-settings',
+    'editor-list': 'nav-editor', editor: 'nav-editor', 'auto-montages': 'nav-auto-montages',
+  }[view];
   if (navId) document.getElementById(navId).classList.add('active');
 }
 
@@ -584,11 +791,20 @@ window.addEventListener('DOMContentLoaded', () => {
   document.getElementById('nav-sources').addEventListener('click', () => switchView('home'));
   document.getElementById('nav-setup').addEventListener('click', () => switchView('setup'));
   document.getElementById('nav-settings').addEventListener('click', () => switchView('settings'));
+  document.getElementById('nav-editor').addEventListener('click', () => { renderEditorList(); switchView('editor-list'); });
+  document.getElementById('nav-auto-montages').addEventListener('click', () => { loadAutoMontages(); switchView('auto-montages'); });
   document.getElementById('run-setup-btn').addEventListener('click', runSetup);
   document.getElementById('install-tesseract-btn').addEventListener('click', runInstallTesseract);
 
   document.getElementById('highlights-back-btn').addEventListener('click', () => switchView('home'));
   document.getElementById('open-automontage-btn').addEventListener('click', openAutomontageWizard);
+  document.getElementById('open-editor-btn').addEventListener('click', () => { if (highlightsJobId) openEditor(highlightsJobId); });
+  document.getElementById('editor-back-btn').addEventListener('click', () => { renderEditorList(); switchView('editor-list'); });
+  document.getElementById('editor-save-btn').addEventListener('click', saveEditorProject);
+  document.getElementById('editor-export-btn').addEventListener('click', openEditorExportModal);
+  document.getElementById('editor-export-close-btn').addEventListener('click', closeEditorExportModal);
+  document.getElementById('editor-export-confirm-btn').addEventListener('click', confirmEditorExport);
+  document.getElementById('editor-format').addEventListener('change', (e) => { if (editorProject) editorProject.state.format = e.target.value; });
   document.getElementById('highlights-search').addEventListener('input', (event) => {
     highlightsSearchTerm = event.target.value;
     renderHighlightsList();
@@ -618,6 +834,7 @@ window.addEventListener('DOMContentLoaded', () => {
 
   window.api.onJobProgress((job) => upsertJobLocal(job));
   window.api.onSetupProgress(handleSetupProgress);
+  window.api.onMontageProgress(handleMontageProgress);
 
   refreshJobs();
   loadSettingsForm();

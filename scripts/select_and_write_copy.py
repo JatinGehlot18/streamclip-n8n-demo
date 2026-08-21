@@ -4,7 +4,12 @@
 Feeds candidate highlight windows (with their transcript excerpts) to a local
 Ollama model. The model picks the best segments for the full highlight reel,
 picks a subset as standalone Shorts, and writes the title/description.
-Writes selection.json.
+
+Then builds the fully-automated EDL and render spec (see edl.py): a Video editor
+project (Feature Storage/Video editor projects/<video_id>.json — the user-editable
+EDL a manual Editor session would open) and one Automontage Config per output
+(Feature Storage/Automontage Configs/<video_id>_reel.json, `_short_00.json`, ...),
+so the `render` stage has everything it needs without re-deriving anything.
 """
 from __future__ import annotations
 
@@ -14,10 +19,12 @@ import sys
 
 import requests
 
-from common import video_dir
+import edl
+from common import auto_montage_dir, automontage_config_path, extraction_project_path, transcript_path
 
 OLLAMA_HOST = os.environ.get("OLLAMA_HOST", "http://localhost:11434")
 OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "llama3.1:8b")
+GAME_ID = os.environ.get("GAME_ID")  # None -> config/games.json "default"; see CLAUDE.md
 
 # Set by the Automontage wizard; unset means "use the old best-6 default."
 MAX_MONTAGE_SEC = os.environ.get("MAX_MONTAGE_SEC")
@@ -50,9 +57,10 @@ def call_ollama(prompt: str) -> dict:
 
 def main() -> None:
     video_id = sys.argv[1]
-    vdir = video_dir(video_id)
-    transcript = json.loads((vdir / "transcript.json").read_text())
-    candidates = json.loads((vdir / "candidates.json").read_text())
+    project = json.loads(extraction_project_path(video_id).read_text())
+    transcript = json.loads(transcript_path(video_id).read_text())
+    media_path = project["videoPath"]
+    candidates = list(project["candidates"])
     candidates.sort(key=lambda c: -c.get("hypeScore", 0))
 
     # Trim to just what the LLM needs — candidates.json also carries full event dicts
@@ -96,8 +104,52 @@ Respond ONLY with JSON in this exact shape, no extra commentary:
 }}"""
 
     selection = call_ollama(prompt)
-    (vdir / "selection.json").write_text(json.dumps(selection, indent=2))
-    print(json.dumps({"selection_path": str(vdir / "selection.json")}))
+
+    orientation = os.environ.get("RENDER_ORIENTATION", "horizontal")
+    mdir = auto_montage_dir(video_id)
+
+    editor_project = edl.build_video_editor_project(
+        project_id=video_id,
+        video_id=video_id,
+        video_path=media_path,
+        duration_sec=project["durationSec"],
+        highlight_segments=selection["highlight_segments"],
+        shorts=selection.get("shorts", []),
+        title=selection["title"],
+        description=selection["description"],
+        format_=orientation,
+    )
+    edl.save_video_editor_project(editor_project)
+
+    reel_config = edl.build_automontage_config(
+        editor_project,
+        export_id=f"{video_id}_reel",
+        output_path=mdir / "output.mp4",
+        orientation=orientation,
+        game_id=GAME_ID,
+    )
+    edl.save_automontage_config(reel_config, automontage_config_path(f"{video_id}_reel"))
+
+    config_paths = [str(automontage_config_path(f"{video_id}_reel"))]
+    for i, short in enumerate(selection.get("shorts", [])):
+        short_id = f"{video_id}_short_{i:02d}"
+        short_config = edl.build_single_clip_config(
+            video_path=media_path,
+            start=short["start"],
+            end=short["end"],
+            export_id=short_id,
+            output_path=mdir / "shorts" / f"short_{i:02d}.mp4",
+            title=short.get("title", selection["title"]),
+            description=selection["description"],
+            game_id=GAME_ID,
+        )
+        edl.save_automontage_config(short_config, automontage_config_path(short_id))
+        config_paths.append(str(automontage_config_path(short_id)))
+
+    print(json.dumps({
+        "video_editor_project_path": str(edl.video_editor_project_path(video_id)),
+        "config_paths": config_paths,
+    }))
 
 
 if __name__ == "__main__":

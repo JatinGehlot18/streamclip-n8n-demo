@@ -4,8 +4,12 @@ const path = require('path');
 
 const { getSettings, saveSettings } = require('./settingsStore');
 const { loadJobs, saveJobs, upsertJob, deleteJob } = require('./jobStore');
-const { createJob, runJob, firstIncompleteStage, prepareRetry } = require('./jobRunner');
+const {
+  createJob, runJob, firstIncompleteStage, prepareRetry, createMontageExport, runMontageExport,
+} = require('./jobRunner');
+const { upsertExport } = require('./montageExportStore');
 const { checkResourcesReady, runAutoSetup, installTesseract } = require('./setup');
+const dataPaths = require('./dataPaths');
 
 let mainWindow;
 
@@ -55,6 +59,22 @@ function broadcastSetupProgress(progress) {
   }
 }
 
+function broadcastMontageExport(record) {
+  upsertExport(record);
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('montage:progress', record);
+  }
+}
+
+function readJsonSafe(filePath) {
+  if (!fs.existsSync(filePath)) return null;
+  try {
+    return JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+  } catch (err) {
+    return null;
+  }
+}
+
 app.whenReady().then(() => {
   reconcileInterruptedJobs();
   createWindow();
@@ -99,20 +119,11 @@ app.whenReady().then(() => {
 
   ipcMain.handle('job:highlights', (_event, jobId) => {
     const job = loadJobs().find((j) => j.id === jobId);
-    if (!job || !job.outputDir) return { events: null, candidates: null, mediaPath: null };
+    if (!job || !job.videoId) return { events: null, candidates: null, mediaPath: null };
 
-    const readJson = (filename) => {
-      const filePath = path.join(job.outputDir, filename);
-      if (!fs.existsSync(filePath)) return null;
-      try {
-        return JSON.parse(fs.readFileSync(filePath, 'utf-8'));
-      } catch (err) {
-        return null;
-      }
-    };
-
-    const candidates = readJson('candidates.json');
-    const transcript = readJson('transcript.json');
+    const project = readJsonSafe(dataPaths.extractionProjectPath(job.videoId));
+    const transcript = readJsonSafe(dataPaths.transcriptPath(job.videoId));
+    const candidates = project ? project.candidates : null;
     // Attach a transcript excerpt per moment here (not in score_highlights.py) — score
     // now runs concurrently with transcribe, so transcript.json isn't guaranteed to exist
     // yet at score's own runtime; by the time a job is 'analyzed', both are done.
@@ -126,10 +137,59 @@ app.whenReady().then(() => {
     }
 
     return {
-      events: readJson('events.json'),
+      events: project ? project.rawResult : null,
       candidates,
       mediaPath: job.mediaPath,
     };
+  });
+
+  ipcMain.handle('editor:get', (_event, jobId) => {
+    const job = loadJobs().find((j) => j.id === jobId);
+    if (!job || !job.videoId) return null;
+    // 1:1 video_id<->project_id mapping (see common.py's video_editor_project_path) —
+    // the auto-generated project for this job's video, written by the select stage.
+    return readJsonSafe(dataPaths.videoEditorProjectPath(job.videoId));
+  });
+
+  ipcMain.handle('editor:save', (_event, project) => {
+    if (!project || !project.projectId) throw new Error('editor:save requires a project with a projectId');
+    project.updatedAt = new Date().toISOString();
+    fs.writeFileSync(dataPaths.videoEditorProjectPath(project.projectId), JSON.stringify(project, null, 2));
+    return project;
+  });
+
+  ipcMain.handle('editor:export', async (_event, projectId, exportSettings = {}) => {
+    const project = readJsonSafe(dataPaths.videoEditorProjectPath(projectId));
+    if (!project) throw new Error(`Video editor project ${projectId} not found`);
+
+    const settings = getSettings();
+    const orientation = exportSettings.orientation || project.state.format || 'horizontal';
+    const record = createMontageExport(projectId, project.videoId, orientation);
+    broadcastMontageExport(record);
+    runMontageExport(record, settings, broadcastMontageExport);
+    return record;
+  });
+
+  ipcMain.handle('automontage:list', () => {
+    const dir = dataPaths.automontageConfigsDir();
+    if (!fs.existsSync(dir)) return [];
+    return fs.readdirSync(dir)
+      .filter((f) => f.endsWith('.json'))
+      .map((f) => {
+        const config = readJsonSafe(path.join(dir, f));
+        if (!config) return null;
+        const stat = fs.statSync(path.join(dir, f));
+        return {
+          exportId: config.exportId,
+          videoId: config.videoId,
+          title: config.title || '',
+          format: config.format,
+          outputPath: config.outputPath,
+          createdAt: stat.mtime.toISOString(),
+        };
+      })
+      .filter(Boolean)
+      .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
   });
 
   ipcMain.handle('job:retry', async (_event, jobId) => {

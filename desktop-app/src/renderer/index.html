@@ -37,11 +37,11 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z" /></svg>
           <span>Bookmarks</span>
         </button>
-        <button type="button" class="sidebar-item disabled" title="Not available in this build" disabled>
+        <button type="button" class="sidebar-item" id="nav-editor" title="Editor">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="4" width="20" height="16" rx="2" /><line x1="8" y1="4" x2="8" y2="20" /><line x1="16" y1="4" x2="16" y2="20" /></svg>
           <span>Editor</span>
         </button>
-        <button type="button" class="sidebar-item disabled" title="Open a source's Highlights to create one" disabled>
+        <button type="button" class="sidebar-item" id="nav-auto-montages" title="Auto Montages">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 19 19 5" /><path d="M14 5l1.4 1.4M18 9l1.4 1.4M4 9l1 1M9 4l1 1" /></svg>
           <span>Auto Montages</span>
         </button>
@@ -75,6 +75,7 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6" /></svg>
           </button>
           <h1 id="highlights-title">Highlights</h1>
+          <button type="button" id="open-editor-btn" class="btn-ghost">Open in Editor</button>
           <button type="button" id="open-automontage-btn" class="btn-primary-purple">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 19 19 5" /><path d="M14 5l1.4 1.4M18 9l1.4 1.4M4 9l1 1M9 4l1 1" /></svg>
             Try Automontage
@@ -123,6 +124,66 @@
           </div>
         </div>
       </section>
+
+      <section id="view-editor-list" class="view">
+        <div class="highlights-header">
+          <h1>Editor</h1>
+        </div>
+        <p class="hint">Pick a source that's finished Analyze to open its editable montage.</p>
+        <div id="editor-project-list" class="job-list"></div>
+      </section>
+
+      <section id="view-editor" class="view">
+        <div class="highlights-header">
+          <button type="button" id="editor-back-btn" class="icon-btn" title="Back to Editor list">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6" /></svg>
+          </button>
+          <h1 id="editor-title">Editor</h1>
+          <button type="button" id="editor-save-btn" class="btn-ghost">Save</button>
+          <button type="button" id="editor-export-btn" class="btn-primary-purple">Export</button>
+        </div>
+        <div class="editor-body">
+          <div class="editor-preview">
+            <video id="editor-video" controls></video>
+            <div class="row editor-format-row">
+              <label>Format
+                <select id="editor-format">
+                  <option value="horizontal">Horizontal</option>
+                  <option value="vertical">Vertical</option>
+                </select>
+              </label>
+              <span id="editor-total-duration" class="hint"></span>
+            </div>
+          </div>
+          <div id="editor-sections" class="editor-sections"></div>
+        </div>
+      </section>
+
+      <section id="view-auto-montages" class="view">
+        <div class="highlights-header">
+          <h1>Auto Montages</h1>
+        </div>
+        <div id="auto-montages-list" class="job-list"></div>
+      </section>
+
+      <div id="editor-export-modal" class="modal-overlay" hidden>
+        <div class="modal">
+          <div class="modal-header">
+            <h2>Export montage</h2>
+            <button type="button" class="modal-close" id="editor-export-close-btn">&times;</button>
+          </div>
+          <label>Orientation
+            <select id="editor-export-orientation">
+              <option value="horizontal">Horizontal</option>
+              <option value="vertical">Vertical</option>
+            </select>
+          </label>
+          <div id="editor-export-progress" class="hint"></div>
+          <div class="modal-footer">
+            <button type="button" id="editor-export-confirm-btn" class="btn-lime">Export</button>
+          </div>
+        </div>
+      </div>
 
       <section id="view-setup" class="view">
         <p class="hint">
