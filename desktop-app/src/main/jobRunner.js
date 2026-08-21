@@ -175,6 +175,7 @@ async function runJob(job, settings, onUpdate, options = {}) {
     };
 
     const args = [scriptPath, job.url];
+    if (options.onlyStage) args.push('--only', options.onlyStage);
     if (options.fromStage) args.push('--from', options.fromStage);
     if (options.throughStage) args.push('--through', options.throughStage);
     const wantsNotify = options.wizard ? options.wizard.notify : true;
@@ -299,7 +300,10 @@ async function runJob(job, settings, onUpdate, options = {}) {
       finalizeAnyRunningStages(job, code === 0 ? 'done' : 'error');
       job.finishedAt = new Date().toISOString();
       if (code === 0) {
-        job.status = options.throughStage === 'score' ? 'analyzed' : 'done';
+        // An on-demand single-stage run (e.g. `onlyStage: 'select'` when Open in Editor
+        // builds the EDL without rendering) never runs render/notify, so it can't count
+        // as 'done' — leave the job as 'analyzed' either way.
+        job.status = (options.throughStage === 'score' || options.onlyStage) ? 'analyzed' : 'done';
       } else {
         job.status = 'error';
         job.error = stderrTail.trim() || `python exited with code ${code}`;

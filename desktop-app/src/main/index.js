@@ -143,12 +143,27 @@ app.whenReady().then(() => {
     };
   });
 
-  ipcMain.handle('editor:get', (_event, jobId) => {
+  ipcMain.handle('editor:get', async (_event, jobId) => {
     const job = loadJobs().find((j) => j.id === jobId);
     if (!job || !job.videoId) return null;
+
     // 1:1 video_id<->project_id mapping (see common.py's video_editor_project_path) —
     // the auto-generated project for this job's video, written by the select stage.
-    return readJsonSafe(dataPaths.videoEditorProjectPath(job.videoId));
+    let project = readJsonSafe(dataPaths.videoEditorProjectPath(job.videoId));
+    if (project) return project;
+
+    // Nothing yet: a job that only finished Analyze (download/transcribe/score) never
+    // ran select, since that's normally deferred to the Automontage wizard. Build the
+    // EDL on demand here — LLM pick + heuristic pacing, no render — so Editor doesn't
+    // require exporting an Automontage first just to get something to edit.
+    if (job.status !== 'analyzed' && job.status !== 'done') return null;
+    const settings = getSettings();
+    const result = await runJob(job, settings, broadcastJob, { onlyStage: 'select' });
+    if (result.status === 'error') {
+      throw new Error(result.error || 'Could not build the editor project (select stage failed).');
+    }
+    project = readJsonSafe(dataPaths.videoEditorProjectPath(job.videoId));
+    return project;
   });
 
   ipcMain.handle('editor:save', (_event, project) => {

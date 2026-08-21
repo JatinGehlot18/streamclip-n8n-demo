@@ -583,7 +583,7 @@ function renderEditorList() {
     list.appendChild(el('div', { class: 'job-row' }, [
       el('div', { class: 'job-main' }, [
         el('span', { class: 'job-title' }, job.videoId ? `${job.platform || ''} · ${job.videoId}` : job.url),
-        el('button', { onclick: () => openEditor(job.id) }, 'Open'),
+        el('button', { onclick: (e) => openEditor(job.id, e.target) }, 'Open'),
       ]),
     ]));
   });
@@ -682,8 +682,23 @@ function renderEditorSections() {
   updateEditorDurationLabel();
 }
 
-async function openEditor(jobId) {
-  const project = await window.api.getEditorProject(jobId);
+async function openEditor(jobId, triggerBtn) {
+  // If this job never ran the select stage (only Analyze finished), editor:get builds
+  // the EDL on demand — an LLM call, so this can take a few seconds. Show that instead
+  // of leaving the button looking inert.
+  const originalText = triggerBtn ? triggerBtn.textContent : null;
+  if (triggerBtn) { triggerBtn.disabled = true; triggerBtn.textContent = 'Opening…'; }
+
+  let project;
+  try {
+    project = await window.api.getEditorProject(jobId);
+  } catch (err) {
+    alert(err.message || 'Could not open the editor for this source.');
+    return;
+  } finally {
+    if (triggerBtn) { triggerBtn.disabled = false; triggerBtn.textContent = originalText; }
+  }
+
   if (!project) {
     alert('No editor project yet for this source — Analyze has to finish first.');
     return;
@@ -798,7 +813,7 @@ window.addEventListener('DOMContentLoaded', () => {
 
   document.getElementById('highlights-back-btn').addEventListener('click', () => switchView('home'));
   document.getElementById('open-automontage-btn').addEventListener('click', openAutomontageWizard);
-  document.getElementById('open-editor-btn').addEventListener('click', () => { if (highlightsJobId) openEditor(highlightsJobId); });
+  document.getElementById('open-editor-btn').addEventListener('click', (e) => { if (highlightsJobId) openEditor(highlightsJobId, e.currentTarget); });
   document.getElementById('editor-back-btn').addEventListener('click', () => { renderEditorList(); switchView('editor-list'); });
   document.getElementById('editor-save-btn').addEventListener('click', saveEditorProject);
   document.getElementById('editor-export-btn').addEventListener('click', openEditorExportModal);
