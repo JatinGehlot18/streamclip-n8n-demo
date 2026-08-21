@@ -7,7 +7,9 @@ Scores the VOD using two local, free signals:
 
 Writes one Extraction Project file (Feature Storage/Extraction Projects/<video_id>.json):
   - rawResult: raw, individually-timestamped detections ({audioEvents, videoEvents}),
-    each {eventName, score, startTimeMs, suggestedStartContextMs, suggestedEndContextMs}
+    each {eventName, score, startTimeMs, suggestedStartContextMs, suggestedEndContextMs},
+    plus loudnessData ({subwindowSec, curve}) — a normalized RMS curve the Editor's
+    timeline draws as a waveform
   - candidates: merged top-scoring windows padded into clip-length moments, each
     carrying a hypeScore and the events[] that fall inside it
 (transcript.json stays a separate file — see common.py's TRANSCRIPTS_DIR comment.)
@@ -91,7 +93,7 @@ def pick_peaks(values: np.ndarray, min_gap: int, threshold: float) -> list[int]:
 
 def audio_scores_and_events(
     media_path: str, duration: float, n_windows: int, tmp_dir: Path
-) -> tuple[np.ndarray, list[dict]]:
+) -> tuple[np.ndarray, list[dict], list[float]]:
     wav_path = tmp_dir / "audio.wav"
     run(["ffmpeg", "-y", "-i", media_path, "-ac", "1", "-ar", "16000", str(wav_path)])
 
@@ -121,8 +123,13 @@ def audio_scores_and_events(
         curve[i] = np.sqrt(np.mean(chunk ** 2)) if len(chunk) else 0.0
 
     curve_max = curve.max()
+    # Normalized 0..1 curve, kept at the same LOUDNESS_SUBWINDOW_SEC resolution already
+    # being computed for peak-picking below — this is what the Editor's timeline draws
+    # as a waveform, so no second pass over the audio is needed just for that.
+    normalized_curve = (curve / curve_max if curve_max > 0 else curve).round(4).tolist()
+
     if curve_max <= 0:
-        return scores, []
+        return scores, [], normalized_curve
 
     threshold = curve.mean() + LOUDNESS_PEAK_THRESHOLD_STD * curve.std()
     min_gap = max(1, int(LOUDNESS_PEAK_MIN_GAP_SEC / LOUDNESS_SUBWINDOW_SEC))
@@ -140,7 +147,7 @@ def audio_scores_and_events(
             "suggestedEndContextMs": end_ms,
         })
 
-    return scores, events
+    return scores, events, normalized_curve
 
 
 def ocr_scores_and_events(
@@ -220,7 +227,7 @@ def main() -> None:
 
     with tempfile.TemporaryDirectory() as tmp:
         tmp_dir = Path(tmp)
-        a_scores, audio_events = audio_scores_and_events(media_path, duration, n_windows, tmp_dir)
+        a_scores, audio_events, loudness_curve = audio_scores_and_events(media_path, duration, n_windows, tmp_dir)
         o_scores, video_events = ocr_scores_and_events(media_path, duration, n_windows, tmp_dir)
 
     all_events = sorted(audio_events + video_events, key=lambda e: e["startTimeMs"])
@@ -254,7 +261,15 @@ def main() -> None:
         "durationSec": duration,
         "status": "ANALYZED",
         "createdAt": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-        "rawResult": {"audioEvents": audio_events, "videoEvents": video_events},
+        "rawResult": {
+            "audioEvents": audio_events,
+            "videoEvents": video_events,
+            # Normalized 0..1 RMS curve at LOUDNESS_SUBWINDOW_SEC resolution — the
+            # Editor timeline's waveform draws directly from this; not part of Powder's
+            # rawResult.loudnessData shape (we don't know its internal format), just
+            # named the same for consistency.
+            "loudnessData": {"subwindowSec": LOUDNESS_SUBWINDOW_SEC, "curve": loudness_curve},
+        },
         "candidates": candidates,
     }
     project_path.write_text(json.dumps(project, indent=2))

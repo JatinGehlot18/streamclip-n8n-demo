@@ -6,6 +6,7 @@ const { getSettings, saveSettings } = require('./settingsStore');
 const { loadJobs, saveJobs, upsertJob, deleteJob } = require('./jobStore');
 const {
   createJob, runJob, firstIncompleteStage, prepareRetry, createMontageExport, runMontageExport,
+  runPythonScript,
 } = require('./jobRunner');
 const { upsertExport } = require('./montageExportStore');
 const { checkResourcesReady, runAutoSetup, installTesseract } = require('./setup');
@@ -173,6 +174,13 @@ app.whenReady().then(() => {
     return project;
   });
 
+  ipcMain.handle('editor:waveform', (_event, jobId) => {
+    const job = loadJobs().find((j) => j.id === jobId);
+    if (!job || !job.videoId) return null;
+    const project = readJsonSafe(dataPaths.extractionProjectPath(job.videoId));
+    return (project && project.rawResult && project.rawResult.loudnessData) || null;
+  });
+
   ipcMain.handle('editor:export', async (_event, projectId, exportSettings = {}) => {
     const project = readJsonSafe(dataPaths.videoEditorProjectPath(projectId));
     if (!project) throw new Error(`Video editor project ${projectId} not found`);
@@ -183,6 +191,17 @@ app.whenReady().then(() => {
     broadcastMontageExport(record);
     runMontageExport(record, settings, broadcastMontageExport);
     return record;
+  });
+
+  ipcMain.handle('editor:exportPremiere', async (_event, projectId) => {
+    const project = readJsonSafe(dataPaths.videoEditorProjectPath(projectId));
+    if (!project) throw new Error(`Video editor project ${projectId} not found`);
+
+    const settings = getSettings();
+    const fileName = `${projectId}.fcpxml`;
+    const outputPath = path.join(dataPaths.dataDir(), 'Premiere Exports', fileName);
+    const result = await runPythonScript(settings, 'export_fcpxml.py', [projectId, outputPath]);
+    return { folder: path.dirname(result.output_path), fileName, filePath: result.output_path };
   });
 
   ipcMain.handle('automontage:list', () => {

@@ -53,6 +53,8 @@ scripts/                  Python pipeline (shared by both the CLI path and deskt
   build_automontage_config.py  CLI wrapping edl.py for the manual Editor's ad-hoc export
   render_montage.py        single ffmpeg -filter_complex pass per Automontage Config;
                             RENDER_ENCODER=auto tries NVENC, falls back to libx264
+  export_fcpxml.py         Video editor project -> FCPXML, for the Editor's "Open in
+                            Premiere Pro" button (cuts/order/in-out only, see that section)
   common.py                shared paths/state, reads DATA_DIR env var (see data layout below)
 
 desktop-app/
@@ -84,7 +86,9 @@ transcripts/<video_id>.json                 kept separate from the Extraction Pr
                                              sibling note in common.py
 thumbnails/<video_id>/moment_NN.jpg         per-candidate Highlights thumbnails
 Feature Storage/
-  Extraction Projects/<video_id>.json       score_highlights.py's output — rawResult + candidates
+  Extraction Projects/<video_id>.json       score_highlights.py's output — rawResult
+                                             (events + loudnessData curve, for the
+                                             Editor's waveform) + candidates
   Video editor projects/<project_id>.json   the EDL — project_id == video_id (1:1, deliberately
                                              simpler than Powder's many-projects-per-video)
   Automontage Configs/<export_id>.json      one per render; auto flow uses
@@ -109,11 +113,29 @@ Auto Montages/<export_id>/
   instead of guessing at one). The app now has both flows: the automated Import → Analyze
   → review Highlights → Automontage wizard → Export path (unchanged), and a manual
   Editor (sidebar, or "Open in Editor" from Highlights) that opens the same
-  auto-generated EDL for hand-editing — trim/reorder/speed/transition/effects per
-  section — before an explicit Export. There is still no "add a new section from an
-  arbitrary timeline scrub" — only the auto-selected sections are editable, not created
-  from scratch; see "Powder's on-disk data model" below for what else is deliberately
+  auto-generated EDL for hand-editing before an explicit Export. Its UI matches Powder's
+  own editor layout (left tool rail: Clips/Transitions/Effects/Musics tabs feeding an
+  inspector panel; a zoomable px-per-second timeline with drag-to-trim clip edges and a
+  waveform drawn from the Extraction Project's `loudnessData` curve). Still simplified:
+  no undo/redo, the playhead only tracks the *selected* clip's local position (preview
+  plays the original source file, not a stitched render — there's no single continuous
+  timecode across clips without actually rendering), Musics tab is an honest "not
+  supported yet" placeholder, and there is still no "add a new section from an arbitrary
+  timeline scrub" — only the auto-selected sections are editable, not created from
+  scratch. See "Powder's on-disk data model" below for what else is deliberately
   simplified vs. Powder's real editor.
+- **"Open in Premiere Pro" (Editor export) — deliberately conservative, unverified.**
+  `export_fcpxml.py` writes an FCPXML 1.9 file Premiere imports via File → Import. Only
+  clip order and in/out points are carried over, as hard cuts — no speed ramps, no
+  transitions, no effects. This isn't a scope choice like the ones above so much as a
+  risk one: encoding retiming (`<timeMap>`) or cross-dissolve transitions in FCPXML
+  requires version-sensitive nesting this session couldn't verify (no Premiere Pro
+  install available — the same "don't claim it works if it hasn't actually been run"
+  policy as the Windows-only pieces, extended to software we can't run either). The
+  export itself was checked for well-formed XML and correct frame-aligned cumulative
+  offsets (via `xml.etree.ElementTree` + arithmetic checks against a real generated
+  project), **not** by actually importing into Premiere Pro — if a user reports the
+  import failing or behaving oddly, that's the first place to look.
 - **No fake detection capabilities.** The audio signal is honestly labeled
   `loudness-peak` (RMS peak-picking) — no "laughter"/"screaming" detection, since that
   needs a trained audio-emotion classifier this project doesn't have. Don't add UI that
@@ -338,7 +360,12 @@ verification. The pattern that found all four bugs listed under "Non-obvious bug
 - Real video thumbnails/preview rendering from actual downloaded media.
 - The manual Editor and Auto Montages views against a real analyzed job (verified this
   session with the offscreen screenshot harness + fake IPC data only — layout is
-  confirmed, not real end-to-end behavior against a real video).
+  confirmed, not real end-to-end behavior against a real video). Drag-to-trim and zoom
+  *were* verified functionally (synthetic `MouseEvent`s dispatched at the real DOM,
+  confirmed the underlying data actually changed, not just that it looked right).
+- **Not Windows-specific, but still unverified: FCPXML import into actual Premiere
+  Pro.** No Premiere Pro install available this session — see the "Open in Premiere
+  Pro" decision above.
 
 ## Dev commands
 

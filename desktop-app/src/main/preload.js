@@ -12,6 +12,8 @@ contextBridge.exposeInMainWorld('api', {
   getEditorProject: (jobId) => ipcRenderer.invoke('editor:get', jobId),
   saveEditorProject: (project) => ipcRenderer.invoke('editor:save', project),
   exportFromEditor: (projectId, exportSettings) => ipcRenderer.invoke('editor:export', projectId, exportSettings),
+  getEditorWaveform: (jobId) => ipcRenderer.invoke('editor:waveform', jobId),
+  exportPremiere: (projectId) => ipcRenderer.invoke('editor:exportPremiere', projectId),
   listAutoMontages: () => ipcRenderer.invoke('automontage:list'),
   onMontageProgress: (callback) => {
     const listener = (_event, record) => callback(record);
