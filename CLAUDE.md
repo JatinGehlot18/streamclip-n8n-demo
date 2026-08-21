@@ -53,8 +53,9 @@ scripts/                  Python pipeline (shared by both the CLI path and deskt
   build_automontage_config.py  CLI wrapping edl.py for the manual Editor's ad-hoc export
   render_montage.py        single ffmpeg -filter_complex pass per Automontage Config;
                             RENDER_ENCODER=auto tries NVENC, falls back to libx264
-  export_fcpxml.py         Video editor project -> FCPXML, for the Editor's "Open in
-                            Premiere Pro" button (cuts/order/in-out only, see that section)
+  export_premiere_xml.py   Video editor project -> FCP7 XML/XMEML, for the Editor's
+                            "Open in Premiere Pro" button (cuts/order/in-out only, see
+                            that section — NOT modern FCPXML, see the section for why)
   common.py                shared paths/state, reads DATA_DIR env var (see data layout below)
 
 desktop-app/
@@ -124,18 +125,27 @@ Auto Montages/<export_id>/
   timeline scrub" — only the auto-selected sections are editable, not created from
   scratch. See "Powder's on-disk data model" below for what else is deliberately
   simplified vs. Powder's real editor.
-- **"Open in Premiere Pro" (Editor export) — deliberately conservative, unverified.**
-  `export_fcpxml.py` writes an FCPXML 1.9 file Premiere imports via File → Import. Only
-  clip order and in/out points are carried over, as hard cuts — no speed ramps, no
+- **"Open in Premiere Pro" (Editor export) — deliberately conservative, unverified, and
+  already got the format wrong once.** `export_premiere_xml.py` writes an **FCP7 XML
+  Interchange file (XMEML, `<xmeml version="5">`, plain integer frame counts)** —
+  correct as of 2026-08-21, after a first attempt generated modern **FCPXML** (Final Cut
+  Pro X's format, `<fcpxml>` root) instead and a user reported Premiere not recognizing
+  the file at all. These are two unrelated schemas that happen to share a name-prefix:
+  Premiere Pro's native File → Import "Final Cut Pro XML" support is for the older FCP7
+  XMEML format, not FCPXML — reading FCPXML natively needs a third-party bridge tool
+  (e.g. X2Pro), a known industry interchange gap this session didn't know about
+  going in. Output extension is `.xml`, not `.fcpxml`.
+
+  Only clip order and in/out points are carried over, as hard cuts — no speed ramps, no
   transitions, no effects. This isn't a scope choice like the ones above so much as a
-  risk one: encoding retiming (`<timeMap>`) or cross-dissolve transitions in FCPXML
-  requires version-sensitive nesting this session couldn't verify (no Premiere Pro
-  install available — the same "don't claim it works if it hasn't actually been run"
-  policy as the Windows-only pieces, extended to software we can't run either). The
-  export itself was checked for well-formed XML and correct frame-aligned cumulative
-  offsets (via `xml.etree.ElementTree` + arithmetic checks against a real generated
-  project), **not** by actually importing into Premiere Pro — if a user reports the
-  import failing or behaving oddly, that's the first place to look.
+  risk one: encoding a real retime or a cross-dissolve transition in XMEML needs exact
+  in/out/start/end arithmetic (transitions specifically carve an overlap window out of
+  both neighboring clipitems) that's much easier to get subtly wrong without a way to
+  test the result. The export itself was checked for well-formed XML and correct
+  frame-aligned cumulative offsets (via `xml.etree.ElementTree` + arithmetic checks
+  against a real generated project), **not** by actually importing into Premiere Pro —
+  if a user reports the import still failing or behaving oddly, that's the first place
+  to look, and don't assume this fix is the last word on it either.
 - **No fake detection capabilities.** The audio signal is honestly labeled
   `loudness-peak` (RMS peak-picking) — no "laughter"/"screaming" detection, since that
   needs a trained audio-emotion classifier this project doesn't have. Don't add UI that
@@ -363,9 +373,10 @@ verification. The pattern that found all four bugs listed under "Non-obvious bug
   confirmed, not real end-to-end behavior against a real video). Drag-to-trim and zoom
   *were* verified functionally (synthetic `MouseEvent`s dispatched at the real DOM,
   confirmed the underlying data actually changed, not just that it looked right).
-- **Not Windows-specific, but still unverified: FCPXML import into actual Premiere
-  Pro.** No Premiere Pro install available this session — see the "Open in Premiere
-  Pro" decision above.
+- **Not Windows-specific, but still unverified: the XMEML export actually importing
+  into real Premiere Pro.** No Premiere Pro install available this session — see the
+  "Open in Premiere Pro" decision above. The first version of this (modern FCPXML) was
+  confirmed *not* to work by a user; XMEML is the fix, still unconfirmed.
 
 ## Dev commands
 

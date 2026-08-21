@@ -198,9 +198,11 @@ app.whenReady().then(() => {
     if (!project) throw new Error(`Video editor project ${projectId} not found`);
 
     const settings = getSettings();
-    const fileName = `${projectId}.fcpxml`;
+    // .xml, not .fcpxml — this is FCP7 XMEML (Premiere's actual native "Final Cut Pro
+    // XML" import format), not modern FCPXML. See export_premiere_xml.py's docstring.
+    const fileName = `${projectId}.xml`;
     const outputPath = path.join(dataPaths.dataDir(), 'Premiere Exports', fileName);
-    const result = await runPythonScript(settings, 'export_fcpxml.py', [projectId, outputPath]);
+    const result = await runPythonScript(settings, 'export_premiere_xml.py', [projectId, outputPath]);
     return { folder: path.dirname(result.output_path), fileName, filePath: result.output_path };
   });
 

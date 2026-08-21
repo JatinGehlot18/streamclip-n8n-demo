@@ -418,7 +418,7 @@ async function runMontageExport(record, settings, onUpdate) {
 }
 
 // One-off python script invocations outside both the pipeline stage machine and the
-// montage-export flow — e.g. export_fcpxml.py, which just reads a Video editor project
+// montage-export flow — e.g. export_premiere_xml.py, which just reads a Video editor project
 // and writes one file, no progress to report.
 async function runPythonScript(settings, scriptName, args) {
   const pipelineDir = settings.pipelineDir;

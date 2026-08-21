@@ -989,7 +989,7 @@ async function exportToPremiere() {
   try {
     const result = await window.api.exportPremiere(editorProject.projectId);
     await window.api.openPath(result.folder);
-    alert(`Exported ${result.fileName} — import it in Premiere via File → Import.\n\nCarried over: clip order and in/out points, as hard cuts.\nNot carried over: speed ramps (clips are 1x), transitions, and the effects catalog — re-apply those by hand if you need them. This hasn't been tested against a real Premiere Pro install — if the import fails or looks wrong, let me know what happened.`);
+    alert(`Exported ${result.fileName} — in Premiere, use File → Import and select it (this is FCP7 XML/XMEML, Premiere's native "Final Cut Pro XML" import format — not modern FCPXML).\n\nCarried over: clip order and in/out points, as hard cuts.\nNot carried over: speed ramps (clips are 1x), transitions, and the effects catalog — re-apply those by hand if you need them. This hasn't been tested against a real Premiere Pro install — if the import still fails or looks wrong, let me know exactly what happened.`);
   } catch (err) {
     alert(err.message || 'Could not export for Premiere Pro.');
   } finally {
