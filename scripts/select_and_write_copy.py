@@ -55,6 +55,27 @@ def call_ollama(prompt: str) -> dict:
     return json.loads(resp.json()["response"])
 
 
+def _valid_segments(items: object) -> list[dict]:
+    """Ollama's `format: "json"` only guarantees syntactically valid JSON, not that the
+    model actually followed the `{start, end, ...}` shape asked for in the prompt — a
+    smaller local model can return e.g. a list of plain strings instead. Drop anything
+    that doesn't have numeric start/end here rather than let it crash deep inside
+    edl.build_montage_sections() with an opaque TypeError."""
+    if not isinstance(items, list):
+        return []
+    valid = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        try:
+            float(item["start"])
+            float(item["end"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        valid.append(item)
+    return valid
+
+
 def main() -> None:
     video_id = sys.argv[1]
     project = json.loads(extraction_project_path(video_id).read_text())
@@ -104,6 +125,23 @@ Respond ONLY with JSON in this exact shape, no extra commentary:
 }}"""
 
     selection = call_ollama(prompt)
+    highlight_segments = _valid_segments(selection.get("highlight_segments"))
+
+    if not highlight_segments:
+        # Ollama is stochastic — a malformed response shape is often a one-off, so a
+        # second try before giving up loudly is worth it rather than failing on the
+        # first bad roll.
+        print("warning: Ollama's highlight_segments weren't usable, retrying once...", file=sys.stderr)
+        selection = call_ollama(prompt)
+        highlight_segments = _valid_segments(selection.get("highlight_segments"))
+
+    if not highlight_segments:
+        raise RuntimeError(
+            f"Ollama ({OLLAMA_MODEL}) didn't return any usable highlight_segments after 2 attempts "
+            "(response wasn't shaped like [{start, end, reason}, ...], or was empty). Try again, "
+            "or try a different OLLAMA_MODEL if this keeps happening."
+        )
+    shorts = _valid_segments(selection.get("shorts"))
 
     orientation = os.environ.get("RENDER_ORIENTATION", "horizontal")
     mdir = auto_montage_dir(video_id)
@@ -113,10 +151,10 @@ Respond ONLY with JSON in this exact shape, no extra commentary:
         video_id=video_id,
         video_path=media_path,
         duration_sec=project["durationSec"],
-        highlight_segments=selection["highlight_segments"],
-        shorts=selection.get("shorts", []),
-        title=selection["title"],
-        description=selection["description"],
+        highlight_segments=highlight_segments,
+        shorts=shorts,
+        title=selection.get("title") or "Highlight Reel",
+        description=selection.get("description") or "",
         format_=orientation,
     )
     edl.save_video_editor_project(editor_project)
@@ -130,8 +168,10 @@ Respond ONLY with JSON in this exact shape, no extra commentary:
     )
     edl.save_automontage_config(reel_config, automontage_config_path(f"{video_id}_reel"))
 
+    reel_title = selection.get("title") or "Highlight Reel"
+    reel_description = selection.get("description") or ""
     config_paths = [str(automontage_config_path(f"{video_id}_reel"))]
-    for i, short in enumerate(selection.get("shorts", [])):
+    for i, short in enumerate(shorts):
         short_id = f"{video_id}_short_{i:02d}"
         short_config = edl.build_single_clip_config(
             video_path=media_path,
@@ -139,8 +179,8 @@ Respond ONLY with JSON in this exact shape, no extra commentary:
             end=short["end"],
             export_id=short_id,
             output_path=mdir / "shorts" / f"short_{i:02d}.mp4",
-            title=short.get("title", selection["title"]),
-            description=selection["description"],
+            title=short.get("title") or reel_title,
+            description=reel_description,
             game_id=GAME_ID,
         )
         edl.save_automontage_config(short_config, automontage_config_path(short_id))

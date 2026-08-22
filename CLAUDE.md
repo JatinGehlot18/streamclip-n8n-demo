@@ -227,7 +227,12 @@ Auto Montages/<export_id>/
   vertical-format `croppings`: they come from a **per-game config lookup**
   (`config/games.json`'s `cropTemplate`, same fractional-box convention as the existing
   OCR `region` field), never from detecting anything in the frame — same pattern as the
-  loudness-peak/OCR-keyword honesty line, just extended to reframing.
+  loudness-peak/OCR-keyword honesty line, just extended to reframing. **Confirmed against
+  real Powder data, 2026-08-22:** Powder's own `rawResult.audioEvents` does contain a real
+  `screaming` event type (fires independently of `loudness-peak`, dozens of times across a
+  sampled VOD) — so this is a genuine capability gap versus Powder, not a defensive guess.
+  Validates the honesty-over-faking call rather than changing it. See
+  [POWDER_ARCHITECTURE.md](POWDER_ARCHITECTURE.md) §2.
 - **Transcribe and Score run concurrently**, not sequentially — Score doesn't depend on
   Transcribe's output (only needs `media_path`), so one runs on GPU (Whisper) and one on
   CPU (librosa + Tesseract) at the same time. This is real "balance CPU and GPU" per an
@@ -243,60 +248,94 @@ Auto Montages/<export_id>/
   match the reference UI more closely again, there's no source material left to
   re-inspect; work from this doc and the current implementation instead.
 
-## Powder's on-disk data model (analyzed from sample files, 2026-08-21)
+## Powder's on-disk data model (analyzed 2026-08-21, extended 2026-08-22)
 
-Unlike the UI screenshots referenced above (lost — see that bullet), a user-provided
-sample of Powder's actual on-disk JSON was available this session and inspected
-directly. The files lived under a local `Feature Storage/` folder on the analyzing
-machine (`Desktop/powder-desktop/Feature Storage/...`), **not saved into this repo** —
-this section is the durable record; the raw files may be gone in a future session, but
-more may still be provided by the user (they said they have more to analyze).
+A user-provided sample of Powder's actual on-disk JSON was inspected directly across two
+sessions — first a partial sample (2026-08-21, files lost afterward), then a fuller
+`userData` directory (2026-08-22, at `~/Desktop/powder-desktop/`, **still not saved into
+this repo** — it's an additional working directory, not a repo path, and may not persist
+to a future session). **The full writeup — every field, real sample values, per-game
+event vocab, and a "vs. streamclip" comparison — lives in
+[POWDER_ARCHITECTURE.md](POWDER_ARCHITECTURE.md).** This section stays a condensed
+summary; go to that file for detail instead of re-deriving it from a future sample.
 
-Three related file types, forming a pipeline:
+Four related file types/models, forming a pipeline:
 
-1. **`Extraction Projects/<uuid>.json`** — one per imported/analyzed video. Holds
-   `rawResult` (`audioEvents`, `videoEvents`, `loudnessData`, `transcript` — all just
-   detected-event lists with `startTimeMs`/`score`/`eventName`, e.g.
-   `loudness-peak`/`kill`/`defeat`/`victory`), plus `keywordsAndFilter` (which event
-   types are enabled + `nbrOfMoments` target). **No video cutting happens here** — this
-   is the direct analogue of our `events.json`/`candidates.json`, confirming Analyze-time
-   behavior already matches (see "Confirms our architecture" below). Also carries an
-   `autoMontageDescriptionRecord` — a record of past exports, same shape as file type 3.
-2. **`Video editor projects/<uuid>.json`** — the user-editable EDL: a flat list of
+1. **`Extraction Projects/<uuid>.json`** — one per imported/analyzed video. `status`
+   goes `"ANALYZING"` → `"ANALYZED"` (confirmed: `rawResult` is simply absent while
+   analyzing, written once at completion, no partial writes). Holds `rawResult`
+   (`audioEvents`, `videoEvents`, `loudnessData`, `transcript` — detected-event lists
+   with `startTimeMs`/`score`/`eventName`, plus `suggestedStartContextMs`/
+   `suggestedEndContextMs` as a precomputed padding window distinct from the raw
+   timestamp), `keywordsAndFilter` (which event types are enabled), and
+   `powderGameId` — either a real game code or the literal sentinel
+   `"<< no game >>"`, which **gates OCR**: every project with a real game id has
+   non-empty `videoEvents`, every sentinel project has `videoEvents: []` but nonzero
+   `audioEvents` (audio analysis is game-agnostic, OCR isn't). Event vocab is real and
+   per-game — `loudness-peak` + **`screaming`** (a genuine audio-emotion classifier
+   output, not a placeholder — see the "No fake detection capabilities" decision above)
+   for audio; `kill`/`defeat` for CODMW3, `bossKill`/`death`/`deathByBoss` for LDNRG for
+   OCR. **No video cutting happens here** — direct analogue of our
+   `events.json`/`candidates.json`, confirming Analyze-time behavior already matches
+   (see "Confirms our architecture" below). Also carries `autoMontageDescriptionRecord`
+   (a record of past exports, same shape as file type 4) and, new this session,
+   **`cartMomentsById`** (below) and a top-level `verticalTemplate` (below).
+2. **`cartMomentsById`** (a field on the Extraction Project, not a separate file) — the
+   moment-curation/review-UI backing store, keyed by opaque hash id:
+   `{ startTimeMs, endTimeMs, customStartTimeMs, customEndTimeMs, hypeScore, events: [...],
+   transcript: [...] }`. Auto-detected `startTimeMs`/`endTimeMs` are kept **separate**
+   from user-dragged `customStartTimeMs`/`customEndTimeMs` — preserve-original/edit-a-copy,
+   the same pattern repeated in the Editor's captions below. `hypeScore` is a single
+   computed ranking number per moment (distinct from the raw event `score`) — richer than
+   our current flat `candidates` list; worth borrowing this shape if Highlights grows more
+   editing affordances.
+3. **`Video editor projects/<uuid>.json`** — the user-editable EDL: a flat list of
    `montageSections`, each `{ videoAsset, assetStartTimeSec, assetEndTimeSec,
-   playbackSpeed, transition: {type, durationInSec}, captions: [], verticalTemplate: [] }`.
-   Pure interval data referencing the original source file — `captions` and
-   `verticalTemplate` exist as placeholders even when empty, implying auto-captioning and
-   auto-reframe are separate passes that fill in this same structure rather than
-   generating new files. `playbackSpeed` varies per section (0.5×/1×/2×/2.5×) — even the
-   pacing/speed-ramping is precomputed as data on the EDL, not applied at cut time.
-   `state` also carries: `videoAssetsById` (maps the short `videoAsset` id to
-   `{path, durationSec, width, height, events: [...]}` — the source's analysis events are
-   denormalized/copied in here, so the editor project is self-contained and doesn't need
-   to re-read the Extraction Project file once created); `effects` as an array-of-arrays
-   parallel to `montageSections` (each section's effects use `assetStartTimeSec`/
-   `assetEndTimeSec` local to that section, unlike the flattened, montage-timeline-relative
-   `visualEffects` list seen in the exported Automontage Config — export time re-positions
-   per-section effects onto the single output timeline); and `creationSource:
-   "auto-montage-edit-button"` on this sample — confirming this editor project was seeded
-   by clicking "Edit" on an already auto-generated montage, not built by hand from an
-   empty timeline.
-3. **`Automontage Configs/PowderAutoMontage<timestamp>.json`** — the actual render job
+   playbackSpeed, transition: {type, durationInSec}, captions: [], initialCaptions: [],
+   verticalTemplate: [] }`. Pure interval data referencing the original source file.
+   **Captions are real, not a placeholder** — confirmed this session: `initialCaptions`
+   (preserved auto-generated output) vs. `captions` (user-edited working copy), each
+   entry `{ offsets: {from, to}, text, position, scale, id }` — individually
+   drag-positioned/resizable on screen. Sample text (`"whoa"`, `"Bro that's crazy"`)
+   reads like transcribed mic/reaction audio, not game dialogue — implying a separate
+   commentary-track transcript feeds auto-captioning, distinct from the game-audio
+   transcript. `playbackSpeed` varies per section (0.5×/1×/2×/2.5×) — pacing/speed-ramping
+   is precomputed as data on the EDL, not applied at cut time. `verticalTemplate` here is
+   per-*section* — the third tier of a two-tier-plus system: global per-game default
+   (`verticalCrops.json`) → per-project override (Extraction Project's own top-level
+   `verticalTemplate`) → per-clip override (here). Same `in`/`out`/`cover` fractional-box
+   shape at every tier, plus UI-only `name`/`locked`/`color` fields for a draggable
+   crop-box editor. `state` also carries: `videoAssetsById` (denormalized source
+   `{path, durationSec, width, height, events: [...]}`, so the editor project is
+   self-contained); `effects` as an array-of-arrays parallel to `montageSections`;
+   `creationSource: "auto-montage-edit-button"` on sampled projects (seeded from an
+   already-auto-generated montage); and `format`/`musics`/`musicAssets`/`overlays`/
+   `localOverlayAssets`/`captionsGlobalStyle` — present in the schema but `null` in every
+   sampled project (unused in those sessions, not confirmed absent as features).
+4. **`Automontage Configs/PowderAutoMontage<timestamp>.json`** — the actual render job
    spec, one file written per export. Shape:
    `{ clips: [{ audioGain, inputTimeRange: {beginInSec, endInSec}, montageTimeRange:
    {beginInSec, endInSec}, path, playbackSpeed, croppings? }], transitions[], musics[],
    musicAttenuation, visualEffects: [{ beginInSec, durationInSec, effectName }], format,
    output_resolution, output_framerate, outputPath, videos }`. `clips[].path` always
-   points at the **original** source file (never a pre-cut intermediate) — every clip is
-   an in/out pair into the one raw video, even when there are 100+ clips in one montage.
-   `visualEffects` names seen: `hold_zoom_and_release`, `grayscale`, `screen_distortion`,
-   `shake`, `bokeh_blur`, `saturation`, `shake_color_distortion`, `elastic_zoom`, `flash`,
-   `lens_distortion`, `screen_distortion_crop`. `croppings` (when present, vertical
-   formats only) is a *set of named regions per clip* — `Main View` (marked `cover:true`,
-   the primary reframe-to-vertical crop) plus overlay regions like `Health`/`Weapon`/`Map`
-   each with their own `in`→`out` fractional bounding box — i.e. HUD elements get
-   individually detected and repositioned as PiP overlays in the vertical crop, not just
-   a single centered reframe.
+   points at the **original** source file (never a pre-cut intermediate) — confirmed
+   again at 162 clips in one real export. New this session: **`clips[].audioGain`** is a
+   real per-clip float (e.g. `1.18134343624115`) — Powder does automatic per-clip
+   loudness normalization at render time; `render_montage.py` doesn't do this yet (see
+   Roadmap). `transitions[]` confirmed: `{type: "", durationInSec: 0}` = hard cut,
+   nonzero duration + named type (e.g. `"zoom_blur"`) = real transition — most boundaries
+   in the sampled 161-transition export were hard cuts. `visualEffects` names seen (all
+   11, confirmed actually used in one real render, not just theoretical):
+   `hold_zoom_and_release`, `grayscale`, `screen_distortion`, `shake`, `bokeh_blur`,
+   `saturation`, `shake_color_distortion`, `elastic_zoom`, `flash`, `lens_distortion`,
+   `screen_distortion_crop`. `croppings` (when present, vertical formats only) is a *set
+   of named regions per clip* — `Main View` (marked `cover:true`, the primary
+   reframe-to-vertical crop) plus overlay regions like `Health`/`Weapon`/`Map` each with
+   their own `in`→`out` fractional bounding box — i.e. HUD elements get individually
+   detected and repositioned as PiP overlays in the vertical crop, not just a single
+   centered reframe. `videos[].events` re-embeds the full source event lists
+   (video/audio/chat/community-clip/keyword) directly into the export file — same
+   self-contained-job-spec pattern as `videoAssetsById` above.
 
 **Confirms our architecture:** analysis never touches ffmpeg for cutting (matches our
 `score_highlights.py` — thumbnails are single frame-grabs via `grab_thumbnail`, not clip
@@ -335,9 +374,34 @@ bugs that only surfaced that way.
   `jobRunner.js` today, so every job effectively uses `"default"`. The mechanism is real;
   wiring a game picker into the UI is not done.
 - **No "add a new section from scratch"** in the Editor — see Key decisions above.
+- **No per-clip audio normalization.** Powder's real Automontage Configs carry a
+  per-clip `audioGain` float applied at render time so loudness is consistent across
+  clips pulled from different moments of a VOD; `render_montage.py`'s filter graph has
+  no equivalent gain stage today. See Roadmap.
 
 ## Non-obvious bugs already found and fixed (don't reintroduce these)
 
+- **`select_and_write_copy.py` trusted Ollama's response shape completely — found via a
+  real crash on the Windows machine, 2026-08-22.** Ollama's `format: "json"` only
+  guarantees syntactically valid JSON, not that the model actually followed the
+  `{start, end, reason}` shape asked for in the prompt — a small/local model
+  (`llama3.1:8b`) returned `highlight_segments` as a list of plain **strings**, which
+  crashed deep inside `edl.build_montage_sections()` with an opaque
+  `TypeError: string indices must be integers, not 'str'`, surfacing all the way up
+  through `run_pipeline.py`/`runJob`/`editor:get` as a raw Python traceback in an alert
+  box — looked like "the Editor won't open" even though every actual local-file code
+  path (see the Key decisions entry below) worked correctly right up to this point. Not
+  specific to local sources at all — `project["candidates"]` (what gets sent to the LLM)
+  never differs by source type; a URL-sourced job could hit this exact same crash under
+  the same bad LLM roll. Fixed with `_valid_segments()`: filters `highlight_segments`/
+  `shorts` down to dict items with numeric `start`/`end`, retries the whole Ollama call
+  once if nothing survives (cheap, since the model is stochastic — a second roll often
+  just works), and raises a clear `RuntimeError` naming the actual problem if it's still
+  empty after that, instead of whatever KeyError/TypeError would've come from using the
+  raw response. `title`/`description` also softened with `.get(...) or <default>` for
+  the same reason (unconfirmed to crash, but same trust assumption). Verified with a
+  scripted fake `call_ollama` covering both the retry-then-succeeds and the
+  both-attempts-fail paths — not just read, actually run.
 - **Python stdout buffering.** Python fully block-buffers stdout when not attached to a
   real terminal (exactly the case when Electron pipes a child process) — without
   `PYTHONUNBUFFERED=1` in `jobRunner.js`'s spawn env, progress markers sit in a buffer
@@ -452,17 +516,17 @@ verification. The pattern that found all four bugs listed under "Non-obvious bug
   the old per-segment one.
 - Tesseract silent-install UAC flow, bundled-resource download/setup flow end to end.
 - Real video thumbnails/preview rendering from actual downloaded media.
-- **The "select a recorded video" local-file flow — partially verified for real,
-  2026-08-22.** `resolve_source()` was checked directly (stable id, correct URL
-  fallback, clear error on garbage input), the renderer side with the offscreen harness
-  + a stubbed `job:submit`/`job:progress`, and `python scripts/run_pipeline.py
-  "<path>.mkv" --only score` was actually run (in a throwaway venv, since this Mac has
-  no project venv — see "Dev commands") against a real ffmpeg-generated `.mkv` at a path
-  with spaces in both the folder and filename: confirmed no "=== Download VOD ===" ever
-  runs, `data/raw/` stays empty (nothing copied), and the written Extraction Project's
-  `videoPath` points straight at the original file. **Not yet verified**: Transcribe
-  (needs faster-whisper, too heavy for this quick check) against a local source, and the
-  full select → render → notify chain producing real output from a local recording.
+- **The "select a recorded video" local-file flow — now confirmed working end-to-end on
+  the real Windows machine, 2026-08-22.** `resolve_source()`/the renderer/the score
+  stage were checked here on macOS first (see this file's history if needed); the user
+  then actually ran it for real on Windows — Import → Analyze reached `analyzed` status
+  correctly (download skipped, transcribe+score ran against the local file directly),
+  confirming every local-file-specific code path (`resolve_source`, the download-skip
+  branch, `jobRunner.js`'s stage tracking) works for real, not just structurally. The one
+  real failure found this way was **not** local-file-specific — see the
+  `select_and_write_copy.py` / Ollama-response-shape entry above. **Still not
+  exercised**: the render/notify stages, and NVENC/Tesseract/etc. (see the other bullets
+  in this section — those gaps are pre-existing, not particular to local sources).
 - The manual Editor and Auto Montages views against a real analyzed job (verified this
   session with the offscreen screenshot harness + fake IPC data only — layout is
   confirmed, not real end-to-end behavior against a real video). Drag-to-trim and zoom
@@ -500,3 +564,8 @@ Tesseract (one UAC prompt on Windows).
   game, so `GAME_ID` is never set and everything uses `"default"`.
 - **Manual Editor: no way to add a section from scratch** — only reorder/trim/retime/
   delete/add-effects on the sections the automated `select` stage already produced.
+- **Per-clip audio loudness normalization** — Powder computes and applies a per-clip
+  `audioGain` at render time (see "Powder's on-disk data model" above /
+  [POWDER_ARCHITECTURE.md](POWDER_ARCHITECTURE.md) §6); `edl.py`/`render_montage.py`
+  have no equivalent, so clips pulled from louder/quieter parts of a VOD keep their
+  original relative levels in the output.
