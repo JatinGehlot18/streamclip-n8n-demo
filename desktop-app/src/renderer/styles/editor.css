@@ -1,0 +1,241 @@
+/* --- Editor view (Premiere-style: tool rail + preview + bottom timeline) --- */
+
+.editor-format-inline {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  width: auto;
+}
+
+.editor-format-inline select { width: auto; padding: 6px 8px; font-size: 12px; }
+
+.editor-workspace {
+  display: flex;
+  gap: 14px;
+  height: calc(62% - 20px);
+  min-height: 260px;
+}
+
+.editor-tools {
+  width: 68px;
+  min-width: 68px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  border-radius: 10px;
+  padding: 8px 0;
+}
+
+.editor-tool {
+  background: transparent;
+  border: none;
+  border-left: 3px solid transparent;
+  border-radius: 0;
+  color: var(--muted);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 2px;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.editor-tool svg { width: 18px; height: 18px; }
+.editor-tool:hover { color: var(--text); }
+.editor-tool.active { color: var(--lime); border-left-color: var(--lime); background: var(--panel-alt); }
+
+.editor-tool-panel {
+  width: 300px;
+  min-width: 260px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  border-radius: 10px;
+  padding: 14px;
+  overflow-y: auto;
+}
+
+.editor-tool-panel h3 { margin: 0 0 10px; font-size: 13px; color: var(--text); }
+.editor-tool-panel label { margin-bottom: 10px; }
+
+.editor-panel-hint { color: var(--muted); font-size: 13px; }
+
+.editor-panel-catalog { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.editor-panel-catalog button { width: 100%; text-align: left; }
+
+.editor-current-effects { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+.editor-current-effects .event-chip { align-self: flex-start; }
+
+.editor-preview {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--panel-alt);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+#editor-video { width: 100%; height: 100%; background: #000; }
+
+.editor-timeline-wrap {
+  margin-top: 14px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  border-radius: 10px;
+  padding: 10px 14px 14px;
+}
+
+.editor-timeline-header {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 16px;
+  margin-bottom: 6px;
+}
+
+.editor-zoom-controls { display: flex; align-items: center; gap: 8px; }
+.editor-zoom-icon { width: 14px; height: 14px; color: var(--muted); }
+#editor-zoom-slider { accent-color: var(--lime); width: 120px; }
+
+.editor-timeline-body {
+  display: flex;
+  align-items: stretch;
+}
+
+.editor-track-label {
+  width: 64px;
+  min-width: 64px;
+  display: flex;
+  align-items: flex-end;
+  padding-bottom: 2px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* Ruler and track scroll together as one unit — both are plain block children of this
+   single overflow-x:auto container, so one scrollLeft drives both in lockstep. */
+.editor-timeline-scroll {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.editor-ruler {
+  position: relative;
+  height: 18px;
+  border-bottom: 1px solid var(--border);
+  font-size: 10px;
+  color: var(--muted);
+  font-family: ui-monospace, monospace;
+}
+
+.editor-ruler span { position: absolute; top: 0; transform: translateX(-50%); }
+
+.editor-track {
+  position: relative;
+  display: flex;
+  height: 64px;
+  margin-top: 6px;
+  background: var(--panel-alt);
+  border-radius: 8px;
+}
+
+.editor-clip-block {
+  position: relative;
+  height: 100%;
+  min-width: 4px;
+  background: var(--pending);
+  border-right: 2px solid var(--bg-black);
+  cursor: grab;
+  display: flex;
+  align-items: flex-end;
+  padding: 4px;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.editor-clip-block:hover { filter: brightness(1.2); }
+.editor-clip-block.selected { outline: 2px solid var(--lime); outline-offset: -2px; z-index: 1; }
+.editor-clip-block.speed-boost { background: #3a3d1c; }
+.editor-clip-block.trimming { filter: brightness(1.3); cursor: ew-resize; }
+
+.editor-clip-waveform {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.55;
+}
+
+.editor-clip-label {
+  font-size: 10px;
+  font-family: ui-monospace, monospace;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+}
+
+.editor-clip-effect-dot {
+  position: absolute;
+  top: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--purple);
+}
+
+.editor-clip-transition-marker {
+  position: absolute;
+  right: -7px;
+  top: 50%;
+  transform: translateY(-50%) rotate(45deg);
+  width: 10px;
+  height: 10px;
+  background: var(--lime);
+  z-index: 2;
+}
+
+.editor-trim-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  cursor: ew-resize;
+  z-index: 3;
+}
+
+.editor-trim-handle::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 3px;
+  height: 22px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.5);
+}
+
+.editor-trim-handle:hover::after, .editor-trim-handle.active::after { background: var(--lime); }
+.editor-trim-handle.left { left: 0; }
+.editor-trim-handle.right { right: 0; }
+
+.editor-playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--lime);
+  pointer-events: none;
+  display: none;
+}

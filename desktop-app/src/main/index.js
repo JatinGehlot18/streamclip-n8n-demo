@@ -88,6 +88,19 @@ app.whenReady().then(() => {
     const result = await dialog.showOpenDialog(mainWindow, { properties: ['openDirectory'] });
     return result.canceled ? null : result.filePaths[0];
   });
+  // "Select a recorded video" — an alternate Source input to pasting a VOD URL. The
+  // picked path is submitted through the same job:submit as a URL would be; run_pipeline.py's
+  // resolve_source() tells the two apart and skips the download stage for a local file.
+  ipcMain.handle('dialog:pickVideoFile', async () => {
+    const result = await dialog.showOpenDialog(mainWindow, {
+      properties: ['openFile'],
+      filters: [
+        { name: 'Video files', extensions: ['mp4', 'mkv', 'mov', 'flv', 'webm', 'avi', 'ts', 'm4v', 'wmv'] },
+        { name: 'All files', extensions: ['*'] },
+      ],
+    });
+    return result.canceled ? null : result.filePaths[0];
+  });
 
   // Custom title bar (frame: false) needs the window chrome buttons wired by hand.
   ipcMain.handle('window:minimize', () => mainWindow.minimize());

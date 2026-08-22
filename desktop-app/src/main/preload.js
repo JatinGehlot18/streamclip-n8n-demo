@@ -31,6 +31,7 @@ contextBridge.exposeInMainWorld('api', {
   },
   openPath: (targetPath) => ipcRenderer.invoke('shell:openPath', targetPath),
   pickFolder: () => ipcRenderer.invoke('dialog:pickFolder'),
+  pickVideoFile: () => ipcRenderer.invoke('dialog:pickVideoFile'),
   onJobProgress: (callback) => {
     const listener = (_event, job) => callback(job);
     ipcRenderer.on('job:progress', listener);

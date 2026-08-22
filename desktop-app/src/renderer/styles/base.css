@@ -1,0 +1,326 @@
+:root {
+  color-scheme: dark;
+  --bg-black: #000000;
+  --bg: #17171a;
+  --panel: #232327;
+  --panel-alt: #1c1c20;
+  --border: #302f35;
+  --text: #f2f2f4;
+  --muted: #93939c;
+  --lime: #c8f22d;
+  --lime-dim: #4a5a16;
+  --purple: #9b5cf6;
+  --purple2: #7c3aed;
+  --done: #3ecf7e;
+  --running: #f2b93d;
+  --error: #ef5b5b;
+  --pending: #38383f;
+  font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* --- Custom title bar --- */
+
+.titlebar {
+  height: 38px;
+  min-height: 38px;
+  background: var(--bg-black);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  -webkit-app-region: drag;
+  user-select: none;
+}
+
+.titlebar-drag {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-left: 12px;
+  height: 100%;
+}
+
+.titlebar-logo-mark { width: 16px; height: 16px; color: var(--lime); }
+
+.titlebar-logo-text {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--text);
+}
+
+.titlebar-controls {
+  display: flex;
+  height: 100%;
+  -webkit-app-region: no-drag;
+}
+
+.titlebar-btn {
+  width: 44px;
+  height: 100%;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  border-radius: 0;
+}
+
+.titlebar-btn svg { width: 10px; height: 10px; stroke: currentColor; stroke-width: 1; fill: none; }
+
+.titlebar-btn:hover { background: #1f1f22; color: var(--text); }
+.titlebar-btn-close:hover { background: var(--error); color: #fff; }
+
+/* --- App shell: sidebar + content --- */
+
+.app-shell {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+.sidebar {
+  width: 76px;
+  min-width: 76px;
+  background: var(--bg-black);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 10px 0;
+}
+
+.sidebar-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sidebar-item {
+  background: transparent;
+  border: none;
+  border-left: 3px solid transparent;
+  color: var(--muted);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 4px;
+  cursor: pointer;
+  font-size: 10.5px;
+  border-radius: 0;
+}
+
+.sidebar-item svg { width: 20px; height: 20px; }
+
+.sidebar-item:hover:not(.disabled) { color: var(--text); }
+
+.sidebar-item.active {
+  color: var(--text);
+  border-left-color: var(--lime);
+  background: #131315;
+}
+
+.sidebar-item.disabled { opacity: 0.35; cursor: not-allowed; }
+
+main.content {
+  flex: 1;
+  overflow: auto;
+  padding: 24px 28px;
+  min-width: 0;
+}
+
+.view { display: none; }
+.view.active { display: block; height: 100%; }
+
+/* --- Generic buttons --- */
+
+button {
+  padding: 10px 18px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--panel-alt);
+  color: var(--text);
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+button:hover { filter: brightness(1.15); }
+button:disabled { opacity: 0.4; cursor: not-allowed; filter: none; }
+
+#process-btn:disabled, #install-tesseract-btn:disabled, #run-setup-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+#pick-folder-btn, .job-actions button {
+  background: var(--panel-alt);
+  color: var(--text);
+}
+
+.btn-ghost { background: transparent; border: 1px solid var(--border); }
+.btn-lime { background: var(--lime); color: #12160a; border: none; }
+
+.btn-primary-purple {
+  background: linear-gradient(135deg, var(--purple), var(--purple2));
+  color: #fff;
+  border: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.btn-primary-purple svg { width: 15px; height: 15px; }
+
+.icon-btn {
+  background: var(--panel-alt);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.icon-btn svg { width: 18px; height: 18px; }
+
+/* --- Generic form primitives (shared by Settings, Setup, and the Automontage wizard —
+   the wizard's option cards are <label>-based and rely on this being global; see
+   CLAUDE.md's note on the flex-direction leak bug before changing this rule) --- */
+
+form { display: flex; flex-direction: column; gap: 16px; max-width: 560px; }
+
+label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); }
+
+.hint { font-weight: normal; }
+
+input, select {
+  padding: 9px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 14px;
+}
+
+.row { display: flex; gap: 8px; }
+.row input { flex: 1; }
+
+details { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+details label { margin-top: 10px; }
+
+.saved-msg { color: var(--done); font-size: 13px; align-self: center; }
+
+/* --- Job row primitives (shared by Sources, Editor list, and Auto Montages) --- */
+
+.job-list { display: flex; flex-direction: column; gap: 10px; }
+
+.job-row {
+  border: 1px solid var(--border);
+  background: var(--panel);
+  border-radius: 12px;
+  padding: 14px 16px;
+}
+
+.job-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.job-title {
+  flex: 1;
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.job-actions { margin-top: 8px; display: flex; gap: 8px; }
+
+.badge {
+  font-size: 11px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  text-transform: capitalize;
+}
+
+.badge.running { color: var(--running); border-color: var(--running); }
+.badge.done { color: var(--done); border-color: var(--done); }
+.badge.error { color: var(--error); border-color: var(--error); }
+.badge.analyzed { color: var(--lime); border-color: var(--lime); }
+
+/* --- Modals (shared by the Automontage wizard and the Editor export modal) --- */
+
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.6);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+}
+
+.modal-overlay[hidden] { display: none; }
+
+.modal {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  width: 560px;
+  max-width: 92vw;
+  max-height: 85vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.modal-header h2 { margin: 0; font-size: 16px; }
+
+.modal-close {
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  font-size: 20px;
+  line-height: 1;
+  padding: 2px 8px;
+}
+
+.modal-footer {
+  padding: 14px 20px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}

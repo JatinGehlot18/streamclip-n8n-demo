@@ -1,0 +1,104 @@
+/* --- Sources (Home) view --- */
+
+.url-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 4px 4px 4px 14px;
+  margin-bottom: 8px;
+}
+
+.url-bar-icon { width: 16px; height: 16px; color: var(--muted); flex-shrink: 0; }
+
+#url-input {
+  flex: 1;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 14px;
+  padding: 10px 0;
+}
+
+#url-input:focus { outline: none; }
+
+#process-btn {
+  background: var(--lime);
+  color: #12160a;
+  border: none;
+}
+
+.setup-nudge {
+  display: inline-block;
+  margin: 4px 0 16px;
+  color: var(--running);
+  font-size: 12px;
+  border: 1px solid var(--running);
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+
+/* `.setup-nudge`'s own `display` above ties in specificity with the browser default
+   `[hidden] { display: none }` rule, and an author stylesheet wins that tie — so without
+   this, toggling the `hidden` attribute in JS had no visual effect. */
+.setup-nudge[hidden] { display: none; }
+
+.pips { display: flex; gap: 4px; }
+
+.pip {
+  width: 22px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--pending);
+}
+
+.pip.running { background: var(--running); }
+.pip.done { background: var(--done); }
+.pip.error { background: var(--error); }
+
+.job-delete-btn {
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1;
+  padding: 2px 6px;
+  border-radius: 6px;
+}
+
+.job-delete-btn:hover { color: var(--error); background: var(--panel-alt); }
+
+.progress-track {
+  margin-top: 8px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--pending);
+  overflow: hidden;
+}
+
+.progress-fill { height: 100%; background: var(--running); transition: width 0.3s ease; }
+.progress-fill.done { background: var(--done); }
+.progress-fill.error { background: var(--error); }
+.progress-fill.analyzed { background: var(--lime); }
+
+.stage-progress-track {
+  margin-top: 4px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--pending);
+  overflow: hidden;
+}
+
+.stage-progress-fill { height: 100%; background: var(--lime); transition: width 0.2s ease; }
+
+.job-stage-label { margin-top: 6px; font-size: 12px; color: var(--muted); }
+
+.job-error {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--error);
+  white-space: pre-wrap;
+  font-family: ui-monospace, monospace;
+}

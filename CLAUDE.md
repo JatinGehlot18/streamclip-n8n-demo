@@ -4,7 +4,8 @@ This repo has **two parallel ways to run the pipeline**:
 1. **CLI + n8n** (original) — documented in [README.md](README.md). Requires manual
    Python venv / ffmpeg / yt-dlp / tesseract / Ollama / n8n setup on each machine.
 2. **`desktop-app/`** (Electron, actively developed) — the point of it is that a user
-   pastes a VOD URL and gets a highlight reel out with **zero manual setup**. This file
+   pastes a VOD URL (or selects an already-recorded local video file) and gets a
+   highlight reel out with **zero manual setup**. This file
    documents that effort's state, decisions, and gotchas so a future session (with no
    memory of building it) can pick up correctly instead of re-deriving or re-breaking
    things.
@@ -69,8 +70,24 @@ desktop-app/
     resourcePaths.js        resolves bundled Python/ffmpeg/yt-dlp/Tesseract paths
     setup.js                downloads/installs the bundled resources, checks readiness
     preload.js              contextBridge API surface exposed to the renderer
-  src/renderer/
-    index.html / styles.css / renderer.js   plain HTML/CSS/vanilla JS, no framework
+  src/renderer/            plain HTML/CSS/vanilla JS, no framework, no bundler
+    index.html              one per-view <section>, loads styles/*.css + js/main.js as an ES module
+    styles/                 base.css (tokens/titlebar/sidebar/generic buttons+forms/job-row+modal
+                             primitives shared across views) + one file per view (sources/highlights/
+                             editor/setup/wizard.css) — split 2026-08-21, see Key decisions
+    js/
+      utils.js               el()/toFileUrl()/formatTimestamp() etc — no state
+      constants.js            STAGES/SETTINGS_FIELDS/EFFECT_CATALOG/... — no state
+      state.js                the only cross-module mutable state (jobs, setupStatus,
+                               highlightsJobId), as live-binding exports + setter functions;
+                               everything else stays module-local to the view that owns it
+      navigation.js           switchView()
+      views/sources.js, highlights.js, editor.js, automontageWizard.js, setup.js,
+        settings.js, autoMontages.js
+                              one module per view; each exports an initX() that wires its own
+                              DOM listeners, called from main.js
+      main.js                 entry point — <script type="module">, wires sidebar/titlebar +
+                               calls each view's initX(), then the initial data loads
 ```
 
 No database anywhere — job history, settings, and per-video pipeline outputs are all
@@ -103,6 +120,53 @@ Auto Montages/<export_id>/
 
 ## Key decisions (and why)
 
+- **"Select a recorded video" — a local-file alternative to pasting a VOD URL —
+  2026-08-22.** Sources view has a video-camera icon button next to the URL input
+  (`#pick-video-btn`) that opens a native file picker and submits the chosen path
+  through the exact same `job:submit` IPC as a pasted URL. `common.py` gained
+  `resolve_source(source)`, used by `run_pipeline.py` in place of a bare
+  `extract_video_id()` call: if `source` is an existing local file it returns
+  `(video_id, "local", resolved_path)` instead of downloading anything —
+  `video_id` is `local-<sanitized-filename>-<8-char sha1 of the absolute path>`, stable
+  across re-runs of the same file (retries/`--from` still work) without colliding on
+  same-named files from different folders. **The local file is read in place, never
+  copied into `data/raw/`** — unlike a downloaded VOD, the source is already a durable
+  local file, and these can be large (raw OBS recordings), so duplicating it would be
+  pure waste; every downstream stage already takes `media_path` as an opaque string
+  (confirmed by reading score_highlights.py/select_and_write_copy.py/edl.py — none of
+  them assume it lives under `RAW_DIR`), so this needed no changes outside
+  `run_pipeline.py`'s own `media_path` construction. The download stage is skipped
+  entirely for a local source — no `=== Download VOD ===` marker gets printed, so
+  `jobRunner.js` can't use its usual "next stage started = this one finished" inference;
+  instead it marks `stages.download` done directly the moment it sees `platform=local`
+  on the `video_id=...` line, which is both simpler and more honest than faking a
+  0→100% progress bar for a copy that never happens. Renderer-side, a job's `videoId` for
+  a local source is just that hash — not meaningful to show — so `utils.js`'s new
+  `formatJobTitle(job)` shows the original filename instead whenever `job.platform ===
+  'local'`; used by Sources/Editor-list/Highlights-title so the display is consistent
+  everywhere a job title appears. **Verified with the offscreen-Electron harness** (see
+  "How to verify UI changes"): full click flow of picking a file, submitting, and the
+  download pip flipping to done — not verified against a real recording or real
+  `run_pipeline.py` invocation end to end (needs the Windows machine + an actual local
+  video file — see "Verification still outstanding").
+- **Renderer split into per-view CSS/JS modules, still no bundler — 2026-08-21.** The
+  original `index.html`/`styles.css`/`renderer.js` (384/1000/1117 lines, all global
+  functions) worked but didn't read like a modern project. Split into `styles/*.css`
+  (one file per view + a `base.css` for shared tokens/primitives — see Architecture)
+  and native ES modules under `js/` (`<script type="module" src="js/main.js">`), not a
+  webpack/vite build — this is a single-machine Electron app with no build step today,
+  and adding a bundler just to organize code would be a lot of new surface area for
+  little benefit at this size. **Confirmed ES module `import`/`export` across files
+  works loaded via `file://` in this Electron version (43 / recent Chromium)** — this
+  was a real risk going in (older Chromium blocked cross-file ES module loads over
+  `file://`), verified with the offscreen-Electron harness (see "How to verify UI
+  changes") clicking through Sources → Highlights → Editor → wizard with zero console
+  errors, not just by reading the code. Cross-module mutable state (`jobs`,
+  `setupStatus`, `highlightsJobId` — the only state genuinely read from more than one
+  view) lives in `state.js` as live-binding exports + setter functions; everything else
+  stays a module-local `let` in the view that owns it. No behavior change — every CSS
+  selector and function body moved verbatim; a same-content diff confirmed no rules were
+  dropped or duplicated across the split.
 - **No n8n in the app.** The desktop app runs `run_pipeline.py` directly and shows
   progress itself; n8n/the workflow JSONs stay in the repo untouched as the advanced/
   self-hosted path, just unused by the app.
@@ -305,6 +369,16 @@ bugs that only surfaced that way.
   component** that doesn't explicitly set its own `flex-direction`. Found via the
   screenshot harness (see below) on `.events-filter-row`. If a new `<label>`-based
   component ends up stacking vertically when it shouldn't, check for this first.
+- **An element's own `display` declaration silently beats the browser's default
+  `[hidden] { display: none }` rule at equal specificity** — `.setup-nudge { display:
+  inline-block; ... }` meant toggling `setup-nudge.hidden = true/false` in JS had no
+  visual effect at all (confirmed pre-existing back to at least the "bug fix for
+  premiere" commit, found while verifying the 2026-08-22 local-file gating with the
+  offscreen harness — computed `display` stayed `inline-block` even with the attribute
+  set). Fixed with an explicit `.setup-nudge[hidden] { display: none; }` override
+  (`styles/sources.css`). If a future element that both sets its own `display` and gets
+  toggled via the `hidden` attribute doesn't visually hide, check for this same tie
+  first — grep for `[hidden]` overrides before assuming the JS is wrong.
 - **`render_montage.py`'s filter graph — four real ffmpeg bugs, all found by actually
   running ffmpeg against a synthetic test clip, none of them visible from reading the
   code:**
@@ -378,6 +452,17 @@ verification. The pattern that found all four bugs listed under "Non-obvious bug
   the old per-segment one.
 - Tesseract silent-install UAC flow, bundled-resource download/setup flow end to end.
 - Real video thumbnails/preview rendering from actual downloaded media.
+- **The "select a recorded video" local-file flow — partially verified for real,
+  2026-08-22.** `resolve_source()` was checked directly (stable id, correct URL
+  fallback, clear error on garbage input), the renderer side with the offscreen harness
+  + a stubbed `job:submit`/`job:progress`, and `python scripts/run_pipeline.py
+  "<path>.mkv" --only score` was actually run (in a throwaway venv, since this Mac has
+  no project venv — see "Dev commands") against a real ffmpeg-generated `.mkv` at a path
+  with spaces in both the folder and filename: confirmed no "=== Download VOD ===" ever
+  runs, `data/raw/` stays empty (nothing copied), and the written Extraction Project's
+  `videoPath` points straight at the original file. **Not yet verified**: Transcribe
+  (needs faster-whisper, too heavy for this quick check) against a local source, and the
+  full select → render → notify chain producing real output from a local recording.
 - The manual Editor and Auto Montages views against a real analyzed job (verified this
   session with the offscreen screenshot harness + fake IPC data only — layout is
   confirmed, not real end-to-end behavior against a real video). Drag-to-trim and zoom

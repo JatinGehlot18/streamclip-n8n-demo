@@ -1,0 +1,83 @@
+/* --- Automontage wizard modal --- */
+
+.wizard-footer { justify-content: space-between; }
+
+.wizard-dots { display: flex; gap: 6px; }
+.wizard-dots span { width: 8px; height: 8px; border-radius: 50%; background: var(--pending); display: inline-block; }
+.wizard-dots span.active { background: var(--lime); }
+
+.wizard-step { padding: 24px; overflow-y: auto; }
+
+.wizard-step-label { font-weight: 700; font-size: 14px; margin: 0 0 4px; }
+
+.wizard-options { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; }
+
+.wizard-options-grid { flex-direction: row; }
+
+.wizard-option {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  text-align: center;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 16px 12px;
+  cursor: pointer;
+  color: var(--text);
+  background: var(--panel-alt);
+}
+
+.wizard-option:has(input:checked) { border-color: var(--lime); box-shadow: 0 0 0 1px var(--lime) inset; }
+
+.wizard-option input[type="radio"] { accent-color: var(--lime); }
+
+.wizard-option-thumb {
+  width: 100%;
+  height: 90px;
+  border-radius: 8px;
+  background: var(--pending);
+  position: relative;
+}
+
+.wizard-option-thumb::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  border: 10px solid transparent;
+  border-left-color: var(--muted);
+}
+
+.wizard-option-thumb-vertical { width: 56px; height: 90px; margin: 0 auto; }
+
+.wizard-option-row { flex-direction: row; text-align: left; align-items: flex-start; padding: 14px; }
+
+.wizard-option-text { display: flex; flex-direction: column; gap: 3px; }
+
+.wizard-slider-row { align-items: center; }
+
+#wizard-max-length { accent-color: var(--lime); flex: 1; }
+
+.wizard-slider-label {
+  font-family: ui-monospace, monospace;
+  background: var(--panel-alt);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 10px;
+  min-width: 60px;
+  text-align: center;
+}
+
+.wizard-toggle-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--text);
+  font-size: 14px;
+  margin-top: 12px;
+}
+
+.wizard-toggle-row input { accent-color: var(--lime); width: 18px; height: 18px; }

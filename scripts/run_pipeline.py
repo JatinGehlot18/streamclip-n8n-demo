@@ -1,13 +1,19 @@
 #!/usr/bin/env python3
-"""Run the full highlight pipeline for one VOD URL, outside of n8n.
+"""Run the full highlight pipeline for one VOD URL or local recorded video, outside n8n.
 
 Runs the exact same steps/scripts the n8n "Process Highlight" workflow does,
 in the same order, so a clean pass here means the workflow will behave the
 same. Useful for testing against an already-ended stream, or for debugging a
 single stage without opening the n8n UI.
 
+`source` is either a YouTube/Twitch VOD URL, or a path to an already-recorded local video
+file (e.g. an OBS recording) — see common.py's resolve_source(). A local source skips the
+download stage entirely and reads directly from wherever the file already lives; nothing
+gets copied into data/raw/.
+
 Usage:
   python scripts/run_pipeline.py "<youtube_or_twitch_vod_url>"
+  python scripts/run_pipeline.py "<path/to/local-recording.mkv>"
   python scripts/run_pipeline.py "<url>" --skip-download   (reuse data/raw/<id>.mp4)
   python scripts/run_pipeline.py "<url>" --skip-notify      (skip Discord post)
   python scripts/run_pipeline.py "<url>" --only transcribe  (run one stage only)
@@ -28,7 +34,7 @@ import sys
 import threading
 from pathlib import Path
 
-from common import AUTOMONTAGE_CONFIGS_DIR, BASE_DIR, RAW_DIR, auto_montage_dir, extract_video_id
+from common import AUTOMONTAGE_CONFIGS_DIR, BASE_DIR, RAW_DIR, auto_montage_dir, resolve_source
 
 PYTHON = sys.executable
 SCRIPTS_DIR = Path(__file__).resolve().parent
@@ -81,7 +87,7 @@ def run_parallel(jobs: list[tuple[list[str], str, str]]) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("video_url", help="Full YouTube or Twitch VOD URL")
+    parser.add_argument("source", help="Full YouTube or Twitch VOD URL, or a path to a local recorded video file")
     parser.add_argument("--skip-download", action="store_true", help="Reuse an already-downloaded file in data/raw/")
     parser.add_argument("--skip-notify", action="store_true", help="Skip the Discord notification step")
     parser.add_argument("--only", choices=STAGES, help="Run a single stage only (assumes earlier stages already ran)")
@@ -91,8 +97,8 @@ def main() -> None:
                          help="Run all stages up to and including this one, then stop (e.g. --through score for Import + Analyze only)")
     args = parser.parse_args()
 
-    video_id, platform = extract_video_id(args.video_url)
-    media_path = RAW_DIR / f"{video_id}.mp4"
+    video_id, platform, local_path = resolve_source(args.source)
+    media_path = local_path if local_path else RAW_DIR / f"{video_id}.mp4"
     auto_montage_dir(video_id)  # create Auto Montages/<id>/ up front so "open output folder" works immediately
     print(f"video_id={video_id} platform={platform} media_path={media_path}")
 
@@ -105,13 +111,19 @@ def main() -> None:
     else:
         stages_to_run = STAGES
 
-    if "download" in stages_to_run and not args.skip_download:
+    if platform == "local":
+        # Nothing to download — read straight from wherever the recording already lives.
+        # No "=== Download VOD ===" marker here: jobRunner.js marks this stage done the
+        # moment it sees platform=local on the video_id= line above, instead of inferring
+        # it from a stage transition that never happens for a local source.
+        print(f"local recording selected — skipping download, using {media_path} in place")
+    elif "download" in stages_to_run and not args.skip_download:
         run([
             # --newline: yt-dlp normally overwrites its progress line with '\r', which
             # only makes sense on a real terminal. Piped through a GUI (no tty), that
             # collapses into one unparseable line instead of live per-percent updates.
             "yt-dlp", "--newline", "-f", "bv*+ba/b", "--merge-output-format", "mp4",
-            "-o", str(RAW_DIR / "%(id)s.%(ext)s"), args.video_url,
+            "-o", str(RAW_DIR / "%(id)s.%(ext)s"), args.source,
         ], "Download VOD")
     elif not media_path.exists():
         print(f"error: {media_path} doesn't exist — run without --skip-download / --only first", file=sys.stderr)

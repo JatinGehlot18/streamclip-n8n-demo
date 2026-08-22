@@ -229,6 +229,16 @@ async function runJob(job, settings, onUpdate, options = {}) {
       if (videoMatch) {
         [, job.videoId, job.platform, job.mediaPath] = videoMatch;
         job.outputDir = path.join(dataDir, 'Auto Montages', job.videoId);
+        // A local recording (see common.py's resolve_source) never prints a "=== Download
+        // VOD ===" marker — there's nothing to download — so the usual stage-transition
+        // inference never fires for it. Mark it done explicitly here instead of leaving
+        // the pip stuck on 'pending' for a stage that was honestly never needed.
+        if (job.platform === 'local' && job.stages.download.status === 'pending') {
+          job.stages.download.status = 'done';
+          job.stages.download.pct = 100;
+          job.stages.download.startedAt = new Date().toISOString();
+          job.stages.download.endedAt = new Date().toISOString();
+        }
         onUpdate(job);
         return;
       }

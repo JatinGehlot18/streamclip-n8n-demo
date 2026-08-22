@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -88,3 +89,23 @@ def extract_video_id(url: str) -> tuple[str, str]:
         return m.group(1), "twitch"
 
     raise ValueError(f"Could not extract a video id from URL: {url}")
+
+
+def resolve_source(source: str) -> tuple[str, str, Path | None]:
+    """Returns (video_id, platform, local_path) for either a YouTube/Twitch VOD URL or a
+    path to an already-recorded local video file (e.g. an OBS recording) — the desktop
+    app's "select a recorded video" option feeds a raw filesystem path in here instead of
+    a URL. `local_path` is the resolved Path when `source` is one, else None (the
+    existing URL-download path). video_id is a stable hash of the file's absolute path
+    (not just its name) so re-processing the same file always resolves to the same id
+    (retries/resume keep working) while two different files that happen to share a name
+    don't collide."""
+    local_path = Path(source).expanduser()
+    if local_path.is_file():
+        stem = re.sub(r"[^A-Za-z0-9_-]+", "-", local_path.stem).strip("-") or "local"
+        digest = hashlib.sha1(str(local_path.resolve()).encode()).hexdigest()[:8]
+        video_id = f"local-{stem[:48]}-{digest}"
+        return video_id, "local", local_path.resolve()
+
+    video_id, platform = extract_video_id(source)
+    return video_id, platform, None
